@@ -54,10 +54,10 @@ data class ScanStats(
 )
 
 enum class AtkMode(val label: String, val timeoutSec: Long, val delayMs: Long, val retries: Int, val jitterMs: Long) {
-    PADRAO("Padrao", 5, 0, 1, 50),
-    ADAPTATIVO("Adaptativo", 4, 0, 1, 100),
+    PADRAO("Padrao", 5, 0, 2, 50),
+    ADAPTATIVO("Adaptativo", 4, 0, 2, 100),
     FURTIVO("Furtivo", 7, 250, 2, 400),
-    CAMALEAO("Camaleao", 5, 80, 1, 250),
+    CAMALEAO("Camaleao", 5, 80, 2, 250),
     BYPASS("Bypass", 6, 120, 3, 200)
 }
 
@@ -87,8 +87,8 @@ data class RemoteVersion(
 )
 
 object AppConfig {
-    const val VERSION = "2.0.29-native"
-    const val VERSION_CODE = 229
+    const val VERSION = "2.0.30-native"
+    const val VERSION_CODE = 230
     const val TELEGRAM = "https://t.me/+UfgoBcTQpwBlMDMx"
     const val REPO_OWNER = "StartStatic1"
     const val REPO_NAME = "AScan-AgenT-2.0-"
