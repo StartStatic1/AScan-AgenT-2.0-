@@ -95,10 +95,11 @@ object XtreamApi {
         val isBrowser = ua.contains("Chrome") || ua.contains("Firefox") || ua.contains("Safari")
         val h = LinkedHashMap<String, String>()
         h["User-Agent"] = ua
-        h["Accept"] = if (isBrowser)
+        h["Accept"] = if (isBrowser) {
             "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
-        else
+        } else {
             "application/json, text/plain, */*"
+        }
         h["Accept-Language"] = acceptLangs.random()
         h["Connection"] = "keep-alive"
         h["Cache-Control"] = "no-cache"
