@@ -418,6 +418,26 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Testa uma amostra dos candidatos e devolve SO os que responderam.
+     * Listas publicas de proxy vem com a maioria morta; completar a lista
+     * com nao-testados (como era antes) so faz o scan perder tempo.
+     * Testa em lotes de 100 p/ nao abrir 600 conexoes ao mesmo tempo.
+     * @return (bons, testados)
+     */
+    private suspend fun testProxyBatch(candidates: List<String>, maxTest: Int = 600): Pair<List<String>, Int> {
+        val sample = candidates.distinct().shuffled().take(maxTest)
+        if (sample.isEmpty()) return emptyList<String>() to 0
+        val good = withContext(Dispatchers.IO) {
+            sample.chunked(100).flatMap { chunk ->
+                chunk.map { px ->
+                    async { if (XtreamApi.testProxy(px, 2)) px else null }
+                }.awaitAll().filterNotNull()
+            }
+        }
+        return good to sample.size
+    }
+
     fun loadProxiesOnline() {
         if (proxyLoading) return
         viewModelScope.launch {
@@ -456,19 +476,15 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                     if (raw.size >= 6000) break
                 }
             }
-            val candidates = raw.distinct().shuffled().take(80)
-            log("Testando ${candidates.size} proxies...")
-            val good = withContext(Dispatchers.IO) {
-                candidates.map { px ->
-                    async { if (XtreamApi.testProxy(px, 2)) px else null }
-                }.awaitAll().filterNotNull()
-            }
-            proxies = (good + raw.distinct().filter { it !in good }).distinct().take(2000)
+            // So-online: testa uma amostra bem maior e mantem SO quem
+            // passou — sem completar a lista com nao-testados.
+            val (good, tested) = testProxyBatch(raw, 600)
+            proxies = good.distinct().take(2000)
             proxyCount = proxies.size
             proxyLoading = false
             val httpN = proxies.count { it.startsWith("http", true) }
             val socksN = proxies.count { it.startsWith("socks", true) }
-            log(if (proxyCount > 0) "Proxies OK: $proxyCount (testados ${good.size} bons) \u00b7 HTTP $httpN \u00b7 SOCKS $socksN" else "Nenhum proxy")
+            log(if (proxyCount > 0) "Proxies OK: $proxyCount bons de $tested testados \u00b7 HTTP $httpN \u00b7 SOCKS $socksN" else "Nenhum proxy passou no teste ($tested testados)")
         }
     }
 
@@ -484,11 +500,24 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         text.lineSequence().forEach { line ->
             parseProxyLine(line, "http")?.let { found += it }
         }
-        proxies = found.distinct().take(5000)
-        proxyCount = proxies.size
         showProxyPaste = false
         proxyPasteText = ""
-        log(if (proxyCount > 0) "Offline \u00b7 $proxyCount proxies" else "Nenhum proxy v\u00e1lido no texto")
+        if (found.isEmpty()) {
+            proxies = emptyList()
+            proxyCount = 0
+            log("Nenhum proxy v\u00e1lido no texto")
+            return
+        }
+        if (proxyLoading) return
+        viewModelScope.launch {
+            proxyLoading = true
+            log("Testando proxies colados (so-online)...")
+            val (good, tested) = testProxyBatch(found, 600)
+            proxies = good.distinct().take(5000)
+            proxyCount = proxies.size
+            proxyLoading = false
+            log(if (proxyCount > 0) "Offline \u00b7 $proxyCount bons de $tested testados" else "Nenhum proxy colado passou no teste ($tested testados)")
+        }
     }
 
     fun loadProxiesFromRepo() {
@@ -513,10 +542,12 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 } catch (_: Exception) {}
             }
-            proxies = found.distinct().take(5000)
+            // So-online tambem aqui: o repo entrava sem testar nada.
+            val (good, tested) = testProxyBatch(found, 600)
+            proxies = good.distinct().take(2000)
             proxyCount = proxies.size
             proxyLoading = false
-            log(if (proxyCount > 0) "Repo \u00b7 $proxyCount proxies" else "Nenhum .txt em /proxies")
+            log(if (proxyCount > 0) "Repo \u00b7 $proxyCount bons de $tested testados" else "Nenhum proxy do repo passou no teste ($tested testados)")
         }
     }
 
