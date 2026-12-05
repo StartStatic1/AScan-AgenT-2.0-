@@ -239,7 +239,7 @@ object XtreamApi {
         for (scheme in listOf("https", "http")) {
             val base = "$scheme://$host/player_api.php?username=${enc(user)}&password=${enc(pass)}"
             val info = try {
-                val c = buildClient(timeoutSec, null)
+                val c = buildClient(timeoutSec * 1000, null)
                 val apiReq = Request.Builder().url(base).applyHeaders(nextUa()).get().build()
                 val apiBody = c.newCall(apiReq).execute().use { resp ->
                     if (!resp.isSuccessful) return@use null
@@ -310,7 +310,7 @@ object XtreamApi {
             "/"
         )
         val schemes = listOf("https", "http")
-        val c = buildClient(timeoutSec, null)
+        val c = buildClient(timeoutSec * 1000, null)
         var saw403 = false
         var sawTimeout = false
         var sawXtream = false
@@ -377,9 +377,9 @@ object XtreamApi {
         }
     }
 
-    fun testProxy(proxyUrl: String, timeoutSec: Long = 3): Boolean {
+    fun testProxy(proxyUrl: String, timeoutMs: Long = 1500): Boolean {
         return try {
-            val c = buildClient(timeoutSec, proxyUrl)
+            val c = buildClient(timeoutMs, proxyUrl)
             // generate_204: endpoint estavel e leve (o httpbin caia e matava
             // todos os proxies no teste).
             val req = Request.Builder()
@@ -432,7 +432,7 @@ object XtreamApi {
         val m3uPlain = "$scheme://$host/get.php?username=${enc(user)}&password=${enc(pass)}&type=m3u"
         val panelUrl = "$scheme://$host/panel_api.php?username=${enc(user)}&password=${enc(pass)}"
         val portalUrl = "$scheme://$host/portal.php?username=${enc(user)}&password=${enc(pass)}"
-        val c = buildClient(timeoutSec, proxyUrl)
+        val c = buildClient(timeoutSec * 1000, proxyUrl)
 
         val attempts = retries.coerceIn(1, 4)
         var last = CheckResult(false, 0, "none", null, scheme = scheme)
@@ -671,10 +671,10 @@ object XtreamApi {
     private fun enc(s: String): String =
         java.net.URLEncoder.encode(s, "UTF-8")
 
-    private fun buildClient(timeoutSec: Long, proxyUrl: String?): OkHttpClient {
+    private fun buildClient(timeoutMs: Long, proxyUrl: String?): OkHttpClient {
         val b = client.newBuilder()
-            .connectTimeout(timeoutSec, TimeUnit.SECONDS)
-            .readTimeout(timeoutSec, TimeUnit.SECONDS)
+            .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
         if (!proxyUrl.isNullOrBlank()) {
             try {
                 val raw = proxyUrl.trim()
