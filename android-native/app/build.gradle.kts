@@ -11,25 +11,31 @@ android {
         applicationId = "com.ascan.ascanagent"
         minSdk = 24
         targetSdk = 34
-        versionCode = 228
-        versionName = "2.0.28-native"
+        versionCode = 229
+        versionName = "2.0.29-native"
     }
 
     signingConfigs {
         create("fixed") {
-            val ks = file("../keystore/ascan-native.keystore")
+            // Mesma chave de sempre (a assinatura NAO pode mudar: o Android
+            // recusa atualizar o app instalado com outra assinatura).
+            // O keystore vem dos GitHub Secrets (KEYSTORE_B64); em dev local
+            // cai para o arquivo do repo, se existir.
+            val ks = file(System.getenv("KEYSTORE_PATH") ?: "../keystore/ascan-native.keystore")
             if (ks.exists()) {
                 storeFile = ks
-                storePassword = "android"
+                // Senhas via variaveis de ambiente (Secrets no CI); o
+                // fallback "android" mantem o build local funcionando.
+                storePassword = System.getenv("KEYSTORE_PASSWORD")?.ifBlank { "android" } ?: "android"
                 keyAlias = "ascan"
-                keyPassword = "android"
+                keyPassword = System.getenv("KEY_PASSWORD")?.ifBlank { "android" } ?: "android"
             }
         }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
