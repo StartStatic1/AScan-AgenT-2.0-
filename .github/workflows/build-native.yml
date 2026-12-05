@@ -12,6 +12,13 @@ permissions:
   contents: write
   actions: read
 
+# Evita a corrida da 2.0.30: varios pushes disparavam builds concorrentes
+# e um version.json de build antigo ficava no ar depois do APK novo.
+# Agora so o build mais recente segue; os anteriores sao cancelados.
+concurrency:
+  group: build-native
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
