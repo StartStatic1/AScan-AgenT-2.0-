@@ -20,9 +20,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -32,9 +42,13 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -68,8 +82,8 @@ import com.ascan.ascanagent.ui.theme.Input
 import com.ascan.ascanagent.ui.theme.Line
 import com.ascan.ascanagent.ui.theme.Muted
 import com.ascan.ascanagent.ui.theme.Orange
-import com.ascan.ascanagent.ui.theme.Purple
-import com.ascan.ascanagent.ui.theme.PurpleSoft
+import com.ascan.ascanagent.ui.theme.Accent
+import com.ascan.ascanagent.ui.theme.AccentSoft
 import com.ascan.ascanagent.ui.theme.Red
 import com.ascan.ascanagent.ui.theme.Text
 import kotlinx.coroutines.Dispatchers
@@ -82,20 +96,31 @@ fun HomeScreen(vm: ScanViewModel) {
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = Purple,
+        focusedBorderColor = Accent,
         unfocusedBorderColor = Line,
         focusedTextColor = Text,
         unfocusedTextColor = Text,
-        cursorColor = Purple,
+        cursorColor = Accent,
         focusedContainerColor = Input,
         unfocusedContainerColor = Input,
         focusedLabelColor = Muted,
         unfocusedLabelColor = Muted
     )
     val scanning = vm.running
+    val enabled = !scanning
 
     var infoDialog by remember { mutableStateOf<String?>(null) }
     var infoLoading by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    var confirmClearCombos by remember { mutableStateOf(false) }
+    var confirmClearProxies by remember { mutableStateOf(false) }
+    var hitsShown by remember { mutableStateOf(30) }
+    var logsShown by remember { mutableStateOf(10) }
+    var hitQuery by remember { mutableStateOf("") }
+
+    fun snack(msg: String) {
+        scope.launch { snackbarHostState.showSnackbar(msg) }
+    }
 
     val pickCombo = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -109,6 +134,40 @@ fun HomeScreen(vm: ScanViewModel) {
             title = { Text("Info do servidor") },
             text = { Text(infoDialog ?: "") },
             confirmButton = { TextButton(onClick = { infoDialog = null }) { Text("Fechar") } }
+        )
+    }
+
+    if (confirmClearCombos) {
+        AlertDialog(
+            onDismissRequest = { confirmClearCombos = false },
+            title = { Text("Limpar combos?") },
+            text = { Text("Remove os ${vm.loadedCombos.size} combo(s) carregados. Os arquivos no aparelho não são apagados.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearCombos = false
+                    vm.clearCombo()
+                }) { Text("Limpar", color = Red) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearCombos = false }) { Text("Cancelar") }
+            }
+        )
+    }
+
+    if (confirmClearProxies) {
+        AlertDialog(
+            onDismissRequest = { confirmClearProxies = false },
+            title = { Text("Limpar proxies?") },
+            text = { Text("Remove os ${vm.proxyCount} proxies carregados. O scan volta a ser direto.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearProxies = false
+                    vm.clearProxies()
+                }) { Text("Limpar", color = Red) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearProxies = false }) { Text("Cancelar") }
+            }
         )
     }
 
@@ -165,14 +224,15 @@ fun HomeScreen(vm: ScanViewModel) {
         )
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(Bg).padding(horizontal = 12.dp, vertical = 8.dp)) {
+    Box(modifier = Modifier.fillMaxSize().background(Bg)) {
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(Purple), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(Accent), contentAlignment = Alignment.Center) {
                 Text("A", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
             }
             Spacer(modifier = Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text("AScan Agent", color = PurpleSoft, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text("AScan Agent", color = AccentSoft, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Text("Native \u00b7 ${AppConfig.VERSION}", color = Muted, fontSize = 10.sp)
             }
             StatusChip(vm.statusText, vm.running)
@@ -181,62 +241,81 @@ fun HomeScreen(vm: ScanViewModel) {
         Spacer(modifier = Modifier.height(8.dp))
 
         LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!scanning) {
-                item {
-                    CardBox {
-                        Text("CONFIG", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        Spacer(modifier = Modifier.height(6.dp))
-                        OutlinedTextField(value = vm.scannerNick, onValueChange = { vm.scannerNick = it }, label = { Text("Apelido") }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = fieldColors)
-                        Spacer(modifier = Modifier.height(6.dp))
-                        var serversText by remember { mutableStateOf(listOf(vm.server1, vm.server2, vm.server3, vm.server4, vm.server5).filter { it.isNotBlank() }.joinToString("\n")) }
-                        OutlinedTextField(
-                            value = serversText,
-                            onValueChange = { v ->
-                                serversText = v
-                                val lines = v.lines().map { it.trim() }.filter { it.isNotEmpty() }
-                                vm.server1 = lines.getOrNull(0) ?: ""
-                                vm.server2 = lines.getOrNull(1) ?: ""
-                                vm.server3 = lines.getOrNull(2) ?: ""
-                                vm.server4 = lines.getOrNull(3) ?: ""
-                                vm.server5 = lines.getOrNull(4) ?: ""
-                            },
-                            label = { Text("Servidores (um por linha)") },
-                            placeholder = { Text("host:porta", color = Muted) },
-                            modifier = Modifier.fillMaxWidth().height(100.dp),
-                            colors = fieldColors,
-                            maxLines = 5
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedTextField(value = vm.threads, onValueChange = { vm.threads = it.filter { ch -> ch.isDigit() }.take(2) }, label = { Text("Thr") }, singleLine = true, modifier = Modifier.weight(1f), colors = fieldColors)
-                            ModeDropdown(vm, fieldColors, Modifier.weight(1.3f))
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OrderDropdown(vm, fieldColors, Modifier.weight(1.1f))
-                            Button(onClick = { vm.testServers() }, enabled = !vm.running && !vm.probing, colors = ButtonDefaults.buttonColors(containerColor = Orange), modifier = Modifier.weight(1f).height(52.dp)) {
-                                if (vm.probing) CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
-                                else Text("Testar", fontSize = 12.sp)
+            item {
+                CardBox {
+                    SectionTitle("CONFIG")
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedTextField(value = vm.scannerNick, onValueChange = { vm.scannerNick = it; vm.savePrefs() }, label = { Text("Apelido") }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = fieldColors, enabled = enabled)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    // Lista dinamica de servidores (antes: campo multilinha
+                    // de 100dp que cortava a 1a linha).
+                    vm.servers.forEachIndexed { idx, srv ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            OutlinedTextField(
+                                value = srv,
+                                onValueChange = { vm.servers[idx] = it; vm.savePrefs() },
+                                label = { Text("Servidor ${idx + 1}") },
+                                placeholder = { Text("host:porta", color = Muted) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                                colors = fieldColors,
+                                enabled = enabled
+                            )
+                            val probeState = vm.probeResults
+                                .find { XtreamApi.normServer(it.host) == XtreamApi.normServer(srv) }
+                                ?.state
+                            if (probeState != null) StatusDot(probeState)
+                            IconButton(
+                                onClick = { vm.removeServer(idx) },
+                                enabled = enabled && vm.servers.size > 1
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = "Remover servidor", tint = Red, modifier = Modifier.size(18.dp))
                             }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                    }
+                    TextButton(onClick = { vm.addServer() }, enabled = enabled) {
+                        Icon(Icons.Default.Add, contentDescription = null, tint = AccentSoft, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Adicionar servidor", color = AccentSoft, fontSize = 12.sp)
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(value = vm.threads, onValueChange = { vm.threads = it.filter { ch -> ch.isDigit() }.take(2); vm.savePrefs() }, label = { Text("Threads") }, singleLine = true, modifier = Modifier.weight(1f), colors = fieldColors, enabled = enabled)
+                        ModeDropdown(vm, fieldColors, Modifier.weight(1.3f), enabled)
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OrderDropdown(vm, fieldColors, Modifier.weight(1.1f), enabled)
+                        Button(onClick = { vm.testServers() }, enabled = !vm.running && !vm.probing, colors = ButtonDefaults.buttonColors(containerColor = Accent), modifier = Modifier.weight(1f).height(52.dp)) {
+                            if (vm.probing) CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
+                            else Text("Testar", fontSize = 12.sp)
                         }
                     }
                 }
+            }
                 item {
                     CardBox {
                         val nLoaded = vm.loadedCombos.size
-                        Text("COMBOS $nLoaded/${AppConfig.MAX_COMBOS}", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        SectionTitle("COMBOS $nLoaded/${AppConfig.MAX_COMBOS}")
                         Spacer(modifier = Modifier.height(6.dp))
                         for (slotIdx in 0 until AppConfig.MAX_COMBOS) {
                             val slot = vm.loadedCombos.getOrNull(slotIdx)
                             Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (slot != null) Card2 else Input).border(1.dp, Line, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text("${slotIdx + 1}", color = PurpleSoft, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.width(28.dp))
+                                Text("${slotIdx + 1}", color = AccentSoft, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.width(28.dp))
                                 if (slot != null) {
-                                    val src = when (slot.source) { "local" -> "\ud83d\udcf1"; else -> "\u2601" }
+                                    Icon(
+                                        if (slot.source == "local") Icons.Default.PhoneAndroid else Icons.Default.Cloud,
+                                        contentDescription = null,
+                                        tint = Green,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("$src ${slot.name}", color = Green, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                        Text(slot.name, color = Green, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                         Text("${slot.items.size} linhas", color = Muted, fontSize = 9.sp)
                                     }
-                                    TextButton(onClick = { vm.removeCombo(slotIdx) }) { Text("\u2715", color = Red, fontSize = 12.sp) }
+                                    TextButton(onClick = { vm.removeCombo(slotIdx) }, enabled = enabled) { Text("✕", color = Red, fontSize = 12.sp) }
                                 } else {
                                     Text("vazio", color = Muted, fontSize = 10.sp, modifier = Modifier.weight(1f))
                                 }
@@ -249,31 +328,31 @@ fun HomeScreen(vm: ScanViewModel) {
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                         var expanded by remember { mutableStateOf(false) }
-                        ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
-                            OutlinedTextField(value = vm.selectedCombo.ifEmpty { "Online" }, onValueChange = {}, readOnly = true, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) }, modifier = Modifier.menuAnchor().fillMaxWidth(), colors = fieldColors)
+                        ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { if (enabled) expanded = it }) {
+                            OutlinedTextField(value = vm.selectedCombo.ifEmpty { "Escolher combo…" }, onValueChange = {}, readOnly = true, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) }, modifier = Modifier.menuAnchor().fillMaxWidth(), colors = fieldColors, enabled = enabled)
                             ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                                 vm.comboList.forEach { (name, _) -> DropdownMenuItem(text = { Text(name) }, onClick = { vm.selectedCombo = name; expanded = false }) }
                             }
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Button(onClick = { vm.loadSelectedCombo() }, enabled = !vm.loadingCombo && nLoaded < AppConfig.MAX_COMBOS, colors = ButtonDefaults.buttonColors(containerColor = Blue), modifier = Modifier.weight(1f)) {
-                                if (vm.loadingCombo) CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White) else Text("Online", fontSize = 12.sp)
+                            Button(onClick = { vm.loadSelectedCombo() }, enabled = enabled && !vm.loadingCombo && nLoaded < AppConfig.MAX_COMBOS, colors = ButtonDefaults.buttonColors(containerColor = Card2, contentColor = Text), modifier = Modifier.weight(1f)) {
+                                if (vm.loadingCombo) CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White) else Text("Baixar do GitHub", fontSize = 12.sp)
                             }
-                            Button(onClick = { pickCombo.launch("text/*") }, enabled = !vm.loadingCombo && nLoaded < AppConfig.MAX_COMBOS, colors = ButtonDefaults.buttonColors(containerColor = Purple), modifier = Modifier.weight(1f)) { Text("Celular", fontSize = 12.sp) }
+                            Button(onClick = { pickCombo.launch("text/*") }, enabled = enabled && !vm.loadingCombo && nLoaded < AppConfig.MAX_COMBOS, colors = ButtonDefaults.buttonColors(containerColor = Card2, contentColor = Text), modifier = Modifier.weight(1f)) { Text("Arquivo do celular", fontSize = 12.sp) }
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Button(onClick = { vm.refreshCombos() }, colors = ButtonDefaults.buttonColors(containerColor = Card2), modifier = Modifier.weight(1f)) { Text("Atualizar", fontSize = 11.sp) }
-                            Button(onClick = { vm.clearCombo() }, colors = ButtonDefaults.buttonColors(containerColor = Red.copy(alpha = 0.8f)), modifier = Modifier.weight(1f)) { Text("Limpar", fontSize = 11.sp) }
+                            Button(onClick = { vm.refreshCombos() }, enabled = enabled, colors = ButtonDefaults.buttonColors(containerColor = Card2), modifier = Modifier.weight(1f)) { Text("Atualizar", fontSize = 11.sp) }
+                            Button(onClick = { confirmClearCombos = true }, enabled = enabled && nLoaded > 0, colors = ButtonDefaults.buttonColors(containerColor = Red.copy(alpha = 0.8f)), modifier = Modifier.weight(1f)) { Text("Limpar", fontSize = 11.sp) }
                         }
                         Spacer(modifier = Modifier.height(6.dp))
-                        ComboModeDropdown(vm, fieldColors, Modifier.fillMaxWidth())
+                        ComboModeDropdown(vm, fieldColors, Modifier.fillMaxWidth(), enabled)
                     }
                 }
                 item {
                     CardBox {
-                        Text("PROXY", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        SectionTitle("PROXY")
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(when {
                             vm.proxyLoading -> "Baixando..."
@@ -286,30 +365,21 @@ fun HomeScreen(vm: ScanViewModel) {
                         }, fontSize = 12.sp)
                         Spacer(modifier = Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Button(onClick = { vm.loadProxiesOnline() }, enabled = !vm.proxyLoading, colors = ButtonDefaults.buttonColors(containerColor = Blue), modifier = Modifier.weight(1f)) { Text(if (vm.proxyLoading) "..." else "Online", fontSize = 11.sp) }
-                            Button(onClick = { vm.showProxyPaste = true }, enabled = !vm.proxyLoading, colors = ButtonDefaults.buttonColors(containerColor = Purple), modifier = Modifier.weight(1f)) { Text("Offline", fontSize = 11.sp) }
-                            Button(onClick = { vm.loadProxiesFromRepo() }, enabled = !vm.proxyLoading, colors = ButtonDefaults.buttonColors(containerColor = Card2), modifier = Modifier.weight(1f)) { Text("Repo", fontSize = 11.sp) }
+                            Button(onClick = { vm.loadProxiesOnline() }, enabled = enabled && !vm.proxyLoading, colors = ButtonDefaults.buttonColors(containerColor = Card2, contentColor = Text), modifier = Modifier.weight(1f)) { Text(if (vm.proxyLoading) "..." else "Online", fontSize = 11.sp) }
+                            Button(onClick = { vm.showProxyPaste = true }, enabled = enabled && !vm.proxyLoading, colors = ButtonDefaults.buttonColors(containerColor = Card2, contentColor = Text), modifier = Modifier.weight(1f)) { Text("Offline", fontSize = 11.sp) }
+                            Button(onClick = { vm.loadProxiesFromRepo() }, enabled = enabled && !vm.proxyLoading, colors = ButtonDefaults.buttonColors(containerColor = Card2), modifier = Modifier.weight(1f)) { Text("Repo", fontSize = 11.sp) }
                         }
                         Spacer(modifier = Modifier.height(4.dp))
-                        Button(onClick = { vm.clearProxies() }, colors = ButtonDefaults.buttonColors(containerColor = Red), modifier = Modifier.fillMaxWidth()) { Text("Limpar", fontSize = 12.sp) }
+                        Button(onClick = { confirmClearProxies = true }, enabled = enabled && vm.proxyCount > 0, colors = ButtonDefaults.buttonColors(containerColor = Red), modifier = Modifier.fillMaxWidth()) { Text("Limpar", fontSize = 12.sp) }
                     }
                 }
-            } else {
-                item {
-                    CardBox {
-                        if (vm.comboCount > 0) Text("\u2713 ${vm.comboCount} linhas", color = Green, fontSize = 12.sp)
-                        Text(if (vm.proxyCount > 0) "Proxy \u00b7 ${vm.proxyCount}" else "Direto", color = Muted, fontSize = 11.sp)
-                        if (vm.scannerNick.isNotBlank()) Text("Por: ${vm.scannerNick}", color = PurpleSoft, fontSize = 11.sp)
-                    }
-                }
-            }
 
             item {
                 Button(
                     onClick = { if (vm.running) vm.stop() else vm.start() },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = if (vm.running) Red else Purple)
+                    colors = ButtonDefaults.buttonColors(containerColor = if (vm.running) Red else Accent)
                 ) {
                     Icon(if (vm.running) Icons.Default.Stop else Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -319,18 +389,20 @@ fun HomeScreen(vm: ScanViewModel) {
 
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    ActionBtn("PAUSAR", Orange, Modifier.weight(1f)) { vm.togglePause() }
-                    ActionBtn("COPIAR", Blue, Modifier.weight(1f)) {
+                    ActionBtn("PAUSAR", Card2, Modifier.weight(1f)) { vm.togglePause() }
+                    ActionBtn("COPIAR", Card2, Modifier.weight(1f)) {
                         val all = vm.hits.joinToString("\n\n") { it.text.ifBlank { "${it.user}:${it.pass}" } }
                         if (all.isBlank()) vm.log("Nenhum hit")
                         else {
                             clipboard.setText(AnnotatedString(all))
+                            snack("Copiados (${vm.hits.size})")
                             vm.log("Copiados (${vm.hits.size})")
                         }
                     }
                     ActionBtn("M3U", Card2, Modifier.weight(1f)) {
                         if (vm.lastM3u.isNotBlank()) {
                             clipboard.setText(AnnotatedString(vm.lastM3u))
+                            snack("M3U copiado")
                             vm.log("M3U copiado")
                         } else vm.log("Sem M3U")
                     }
@@ -339,12 +411,33 @@ fun HomeScreen(vm: ScanViewModel) {
 
             item {
                 CardBox {
-                    Text("STATS", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    SectionTitle("STATS")
                     Spacer(modifier = Modifier.height(6.dp))
+                    if (vm.running || vm.stats.checks > 0) {
+                        val pct = (vm.stats.progress * 100).toInt().coerceIn(0, 100)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            LinearProgressIndicator(
+                                progress = { vm.stats.progress.coerceIn(0f, 1f) },
+                                modifier = Modifier.weight(1f).height(6.dp),
+                                color = Accent,
+                                trackColor = Line
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("$pct%", color = AccentSoft, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            "${vm.stats.checks} checks · ${vm.stats.elapsedSec}s" +
+                                if (vm.stats.comboProgress.isNotBlank()) " · ${vm.stats.comboProgress}" else "",
+                            color = Muted,
+                            fontSize = 11.sp
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         StatChip("Checks", "${vm.stats.checks}", Text)
                         StatChip("Hits", "${vm.stats.hits}", Green)
-                        StatChip("CPM", "${vm.stats.cpm}", PurpleSoft)
+                        StatChip("CPM", "${vm.stats.cpm}", AccentSoft)
                         StatChip("403", "${vm.stats.errors403}", Orange)
                         StatChip("429", "${vm.stats.errors429}", Orange)
                         StatChip("TO", "${vm.stats.timeouts}", Muted)
@@ -354,23 +447,23 @@ fun HomeScreen(vm: ScanViewModel) {
 
             item {
                 CardBox {
-                    Text("RANKING", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    SectionTitle("RANKING")
                     Spacer(modifier = Modifier.height(4.dp))
                     if (vm.ranking.isEmpty()) Text("Aguardando...", color = Muted, fontSize = 11.sp)
                     else vm.ranking.forEach { s ->
-                        val (icon, color) = when (s.state) {
-                            "ON", "ONLINE" -> "\ud83d\udfe2" to Green
-                            "PROT" -> "\ud83d\udfe0" to Orange
-                            "PROT_HARD" -> "\ud83d\udd34" to Red
-                            "OFF", "TIMEOUT" -> "\ud83d\udd34" to Red
-                            "SCAN" -> "\ud83d\udd35" to PurpleSoft
-                            "DONE" -> "\u26aa" to Muted
-                            else -> "\u26aa" to Text
+                        val color = when (s.state) {
+                            "ON", "ONLINE" -> Green
+                            "PROT", "COOLDOWN" -> Orange
+                            "OFF", "TIMEOUT" -> Red
+                            "SCAN" -> AccentSoft
+                            "HTTP" -> Blue
+                            "DONE" -> Muted
+                            else -> Text
                         }
                         Column(modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(icon, fontSize = 13.sp)
-                                Spacer(modifier = Modifier.width(4.dp))
+                                StatusDot(s.state)
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text("${s.state} \u00b7 ${s.host} \u00b7 ${s.hits} ${s.detail}", color = color, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
                             }
                             if (s.progress > 0f) {
@@ -389,19 +482,37 @@ fun HomeScreen(vm: ScanViewModel) {
             item {
                 CardBox {
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("HITS ${vm.hits.size}", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        SectionTitle("HITS ${vm.hits.size}", modifier = Modifier.weight(1f))
                         if (vm.hits.isNotEmpty()) {
                             TextButton(onClick = { vm.clearHits() }) { Text("Limpar", color = Muted, fontSize = 10.sp) }
                         }
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     if (vm.hits.isEmpty()) Text("Nenhum ainda", color = Muted, fontSize = 11.sp)
-                    else vm.hits.take(30).forEach { h ->
-                        HitCard(h,
-                            onCopy = {
-                                clipboard.setText(AnnotatedString(h.text.ifBlank { "${h.user}:${h.pass}" }))
-                                vm.log("Hit copiado")
-                            },
+                    else {
+                        OutlinedTextField(
+                            value = hitQuery,
+                            onValueChange = { hitQuery = it },
+                            label = { Text("Buscar hit (usuário ou servidor)") },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Muted, modifier = Modifier.size(16.dp)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = fieldColors
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        val filteredHits = if (hitQuery.isBlank()) vm.hits
+                        else vm.hits.filter {
+                            it.user.contains(hitQuery, true) || it.server.contains(hitQuery, true)
+                        }
+                        if (filteredHits.isEmpty()) Text("Nada encontrado", color = Muted, fontSize = 11.sp)
+                        else {
+                            filteredHits.take(hitsShown).forEach { h ->
+                                HitCard(h,
+                                    onCopy = {
+                                        clipboard.setText(AnnotatedString(h.text.ifBlank { "${h.user}:${h.pass}" }))
+                                        snack("Hit copiado")
+                                        vm.log("Hit copiado")
+                                    },
                             onInfo = {
                                 if (infoLoading) return@HitCard
                                 infoLoading = true
@@ -426,20 +537,38 @@ fun HomeScreen(vm: ScanViewModel) {
                             }
                         )
                         Spacer(modifier = Modifier.height(4.dp))
+                            }
+                            if (filteredHits.size > hitsShown) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                TextButton(onClick = { hitsShown += 30 }) {
+                                    Text("Ver mais (${filteredHits.size - hitsShown})", color = AccentSoft, fontSize = 11.sp)
+                                }
+                            }
+                        }
                     }
                 }
             }
 
             item {
                 CardBox {
-                    Text("LOG", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        SectionTitle("LOG", modifier = Modifier.weight(1f))
+                        if (vm.logs.size > logsShown) {
+                            TextButton(onClick = { logsShown += 20 }) { Text("Ver mais (${vm.logs.size - logsShown})", color = AccentSoft, fontSize = 10.sp) }
+                        }
+                    }
                     Spacer(modifier = Modifier.height(4.dp))
-                    vm.logs.take(10).forEach { line ->
+                    vm.logs.take(logsShown).forEach { line ->
                         Text(line, color = Text, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
                     }
                 }
             }
         }
+    }
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)
+        )
     }
 }
 
@@ -463,8 +592,10 @@ private fun HitCard(h: Hit, onCopy: () -> Unit, onInfo: () -> Unit) {
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Green, modifier = Modifier.size(14.dp))
+            Spacer(modifier = Modifier.width(4.dp))
             Text(
-                "\u2705 ${h.plan.ifBlank { "HIT" }}",
+                h.plan.ifBlank { "HIT" },
                 color = Green,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
@@ -479,14 +610,30 @@ private fun HitCard(h: Hit, onCopy: () -> Unit, onInfo: () -> Unit) {
                 Text("Copiar", color = Blue, fontSize = 11.sp)
             }
         }
-        Text("\ud83c\udf10 ${h.server}", color = PurpleSoft, fontSize = 11.sp)
-        Text("\ud83d\udc64 ${h.user}  \ud83d\udd11 ${h.pass}", color = Text, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-        Text("\ud83d\udfe2 ${h.status.ifBlank { "ON" }} \u00b7 ${h.plan} \u00b7 ${h.connections}", color = Muted, fontSize = 10.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Language, contentDescription = null, tint = AccentSoft, modifier = Modifier.size(13.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(h.server, color = AccentSoft, fontSize = 11.sp)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Person, contentDescription = null, tint = Text, modifier = Modifier.size(13.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(h.user, color = Text, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+            Spacer(modifier = Modifier.width(8.dp))
+            Icon(Icons.Default.VpnKey, contentDescription = null, tint = Text, modifier = Modifier.size(13.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(h.pass, color = Text, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+        }
+        Text("${h.status.ifBlank { "ON" }} \u00b7 ${h.plan} \u00b7 ${h.connections}", color = Muted, fontSize = 10.sp)
         if (h.expires.isNotBlank() && h.expires != "-") {
-            Text("\u23f0 $expLine", color = Muted, fontSize = 10.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Schedule, contentDescription = null, tint = Muted, modifier = Modifier.size(12.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(expLine, color = Muted, fontSize = 10.sp)
+            }
         }
         if (h.nick.isNotBlank() && h.nick != "-") {
-            Text("\ud83d\udc64 ${h.nick}", color = PurpleSoft, fontSize = 10.sp)
+            Text(h.nick, color = AccentSoft, fontSize = 10.sp)
         }
     }
 }
@@ -527,13 +674,13 @@ private fun ActionBtn(label: String, color: Color, modifier: Modifier = Modifier
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OrderDropdown(vm: ScanViewModel, fieldColors: androidx.compose.material3.TextFieldColors, modifier: Modifier) {
+private fun OrderDropdown(vm: ScanViewModel, fieldColors: androidx.compose.material3.TextFieldColors, modifier: Modifier, enabled: Boolean = true) {
     var expanded by remember { mutableStateOf(false) }
-    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }, modifier = modifier) {
-        OutlinedTextField(value = vm.scanOrder.label, onValueChange = {}, readOnly = true, label = { Text("Ordem") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) }, modifier = Modifier.menuAnchor().fillMaxWidth(), colors = fieldColors)
+    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { if (enabled) expanded = it }, modifier = modifier) {
+        OutlinedTextField(value = vm.scanOrder.label, onValueChange = {}, readOnly = true, label = { Text("Ordem") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) }, modifier = Modifier.menuAnchor().fillMaxWidth(), colors = fieldColors, enabled = enabled)
         ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             ScanOrder.entries.forEach { o ->
-                DropdownMenuItem(text = { Text(o.label) }, onClick = { vm.scanOrder = o; expanded = false })
+                DropdownMenuItem(text = { Text(o.label) }, onClick = { vm.scanOrder = o; vm.savePrefs(); expanded = false })
             }
         }
     }
@@ -541,13 +688,13 @@ private fun OrderDropdown(vm: ScanViewModel, fieldColors: androidx.compose.mater
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ModeDropdown(vm: ScanViewModel, fieldColors: androidx.compose.material3.TextFieldColors, modifier: Modifier) {
+private fun ModeDropdown(vm: ScanViewModel, fieldColors: androidx.compose.material3.TextFieldColors, modifier: Modifier, enabled: Boolean = true) {
     var expanded by remember { mutableStateOf(false) }
-    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }, modifier = modifier) {
-        OutlinedTextField(value = vm.mode.label, onValueChange = {}, readOnly = true, label = { Text("Modo") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) }, modifier = Modifier.menuAnchor().fillMaxWidth(), colors = fieldColors)
+    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { if (enabled) expanded = it }, modifier = modifier) {
+        OutlinedTextField(value = vm.mode.label, onValueChange = {}, readOnly = true, label = { Text("Modo") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) }, modifier = Modifier.menuAnchor().fillMaxWidth(), colors = fieldColors, enabled = enabled)
         ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             AtkMode.entries.forEach { m ->
-                DropdownMenuItem(text = { Text(m.label) }, onClick = { vm.mode = m; expanded = false })
+                DropdownMenuItem(text = { Text(m.label) }, onClick = { vm.mode = m; vm.savePrefs(); expanded = false })
             }
         }
     }
@@ -555,14 +702,40 @@ private fun ModeDropdown(vm: ScanViewModel, fieldColors: androidx.compose.materi
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ComboModeDropdown(vm: ScanViewModel, fieldColors: androidx.compose.material3.TextFieldColors, modifier: Modifier) {
+private fun ComboModeDropdown(vm: ScanViewModel, fieldColors: androidx.compose.material3.TextFieldColors, modifier: Modifier, enabled: Boolean = true) {
     var expanded by remember { mutableStateOf(false) }
-    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }, modifier = modifier) {
-        OutlinedTextField(value = vm.comboMode.label, onValueChange = {}, readOnly = true, label = { Text("Modo combo") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) }, modifier = Modifier.menuAnchor().fillMaxWidth(), colors = fieldColors)
+    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { if (enabled) expanded = it }, modifier = modifier) {
+        OutlinedTextField(value = vm.comboMode.label, onValueChange = {}, readOnly = true, label = { Text("Modo combo") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) }, modifier = Modifier.menuAnchor().fillMaxWidth(), colors = fieldColors, enabled = enabled)
         ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             ComboMode.entries.forEach { m ->
-                DropdownMenuItem(text = { Text(m.label) }, onClick = { vm.comboMode = m; expanded = false })
+                DropdownMenuItem(text = { Text(m.label) }, onClick = { vm.comboMode = m; vm.savePrefs(); expanded = false })
             }
         }
     }
+}
+
+/** Titulo de secao padronizado (Typography.labelSmall do tema). */
+@Composable
+private fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    Text(text, color = Muted, style = MaterialTheme.typography.labelSmall, modifier = modifier)
+}
+
+/** Ponto de status colorido (substitui os emojis de bolinha). */
+@Composable
+private fun StatusDot(state: String, modifier: Modifier = Modifier) {
+    val color = when (state) {
+        "ON", "ONLINE" -> Green
+        "PROT", "COOLDOWN" -> Orange
+        "OFF", "TIMEOUT" -> Red
+        "SCAN" -> AccentSoft
+        "HTTP" -> Blue
+        "DONE" -> Muted
+        else -> Text
+    }
+    Box(
+        modifier = modifier
+            .size(10.dp)
+            .clip(RoundedCornerShape(5.dp))
+            .background(color)
+    )
 }
