@@ -31,17 +31,15 @@ jobs:
       - name: Restore fixed keystore
         # Mesma chave de sempre (a assinatura NAO pode mudar: o Android
         # recusa atualizar o app instalado com outra assinatura).
-        # Prioridade: GitHub Secret KEYSTORE_B64; fallback: arquivo do repo.
+        # Vem do GitHub Secret KEYSTORE_B64 — o arquivo commitado foi
+        # removido do repo (commit 2a33ed83); nao ha mais fallback.
         run: |
           mkdir -p keystore
           if [ -n "${{ secrets.KEYSTORE_B64 }}" ]; then
             echo "${{ secrets.KEYSTORE_B64 }}" | base64 -d > keystore/ascan-native.keystore
             echo "keystore: do secret"
-          elif [ -f keystore/ascan-native.keystore.b64 ]; then
-            base64 -d keystore/ascan-native.keystore.b64 > keystore/ascan-native.keystore
-            echo "keystore: do arquivo do repo (migrar p/ secret)"
           else
-            echo "ERRO: nenhum keystore disponivel (secret KEYSTORE_B64 ou arquivo no repo)"
+            echo "ERRO: nenhum keystore disponivel (secret KEYSTORE_B64)"
             exit 1
           fi
           ls -la keystore/
