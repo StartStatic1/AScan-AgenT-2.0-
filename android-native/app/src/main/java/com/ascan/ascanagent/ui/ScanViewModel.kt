@@ -34,6 +34,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.util.concurrent.atomic.AtomicInteger
 
 class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -153,6 +154,12 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             .getOrDefault(ComboMode.FILA)
         scannerNick = prefs.getString("nick", "") ?: ""
         savedOnlineCombos = prefs.getStringSet("online_combos", null)?.toList().orEmpty()
+        // Proxies: restaura a ultima lista boa p/ nao abrir zerado.
+        val cachedProxies = loadProxyCache()
+        if (cachedProxies.isNotEmpty()) {
+            proxies = cachedProxies
+            proxyCount = cachedProxies.size
+        }
     }
 
     fun savePrefs() {
@@ -422,27 +429,56 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      * Testa uma amostra dos candidatos e devolve SO os que responderam.
      * Listas publicas de proxy vem com a maioria morta; completar a lista
      * com nao-testados (como era antes) so faz o scan perder tempo.
-     * Testa em lotes de 100 p/ nao abrir 600 conexoes ao mesmo tempo.
+     * Lotes em paralelo (antes: 6 lotes sequenciais de 100) e timeout de
+     * 1,5s — proxy bom responde rapido; o resto so trava a fila.
      * @return (bons, testados)
      */
     private suspend fun testProxyBatch(candidates: List<String>, maxTest: Int = 600): Pair<List<String>, Int> {
         val sample = candidates.distinct().shuffled().take(maxTest)
         if (sample.isEmpty()) return emptyList<String>() to 0
+        val done = AtomicInteger(0)
         val good = withContext(Dispatchers.IO) {
-            sample.chunked(100).flatMap { chunk ->
-                chunk.map { px ->
-                    async { if (XtreamApi.testProxy(px, 2)) px else null }
-                }.awaitAll().filterNotNull()
-            }
+            sample.chunked(150).map { chunk ->
+                async {
+                    val res = chunk.map { px ->
+                        async { if (XtreamApi.testProxy(px, 1500)) px else null }
+                    }.awaitAll().filterNotNull()
+                    val n = done.addAndGet(chunk.size)
+                    withContext(Dispatchers.Main) { log("Testando proxies $n/${sample.size}…") }
+                    res
+                }
+            }.awaitAll().flatten()
         }
         return good to sample.size
+    }
+
+    /** Ultima lista boa de proxies, p/ mostrar na hora enquanto atualiza. */
+    private fun loadProxyCache(): List<String> =
+        prefs.getString("proxies_cache", null)
+            ?.lineSequence()?.map { it.trim() }?.filter { it.isNotEmpty() }
+            ?.distinct()?.take(2000)?.toList().orEmpty()
+
+    private fun saveProxyCache(list: List<String>) {
+        prefs.edit().putString("proxies_cache", list.joinToString("\n")).apply()
+    }
+
+    private fun clearProxyCache() {
+        prefs.edit().remove("proxies_cache").apply()
     }
 
     fun loadProxiesOnline() {
         if (proxyLoading) return
         viewModelScope.launch {
             proxyLoading = true
-            log("Baixando e filtrando proxies...")
+            // Cache: mostra a ultima lista boa na hora e atualiza em 2o plano.
+            val cached = loadProxyCache()
+            if (cached.isNotEmpty() && proxies.isEmpty()) {
+                proxies = cached
+                proxyCount = cached.size
+                log("Proxies em cache: $proxyCount (atualizando…)")
+            } else {
+                log("Baixando e filtrando proxies...")
+            }
             val sources = listOf(
                 "http" to "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=3000&country=all&ssl=all&anonymity=all",
                 "http" to "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=5000&country=BR,US,DE,NL,FR",
@@ -465,26 +501,49 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 "socks5" to "https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt",
                 "socks5" to "https://raw.githubusercontent.com/prxchk/proxy-list/main/socks5.txt"
             )
-            val raw = mutableListOf<String>()
-            withContext(Dispatchers.IO) {
-                for ((scheme, u) in sources) {
-                    val t = XtreamApi.fetchText(u, 10) ?: continue
-                    t.lineSequence().forEach { line ->
-                        val px = parseProxyLine(line, scheme) ?: return@forEach
-                        raw += px
+            // Download EM PARALELO: antes eram 20 fontes SEQUENCIAIS com
+            // ate 10s cada — isso sozinho passava de 1 min. Agora o tempo
+            // total e o da fonte mais lenta (~2-5s).
+            val done = AtomicInteger(0)
+            val lists = withContext(Dispatchers.IO) {
+                sources.map { (scheme, u) ->
+                    async {
+                        val t = XtreamApi.fetchText(u, 8)
+                        val n = done.incrementAndGet()
+                        val list = mutableListOf<String>()
+                        if (t != null) {
+                            t.lineSequence().forEach { line ->
+                                parseProxyLine(line, scheme)?.let { list += it }
+                            }
+                        }
+                        withContext(Dispatchers.Main) {
+                            log(
+                                if (t != null) "Baixando fontes $n/${sources.size}… (+${list.size})"
+                                else "Baixando fontes $n/${sources.size}… (sem resposta)"
+                            )
+                        }
+                        list
                     }
-                    if (raw.size >= 6000) break
-                }
+                }.awaitAll()
             }
+            val raw = lists.flatten().distinct().take(8000)
             // So-online: testa uma amostra bem maior e mantem SO quem
             // passou — sem completar a lista com nao-testados.
             val (good, tested) = testProxyBatch(raw, 600)
-            proxies = good.distinct().take(2000)
-            proxyCount = proxies.size
+            if (good.isNotEmpty()) {
+                proxies = good.distinct().take(2000)
+                proxyCount = proxies.size
+                saveProxyCache(proxies)
+            } else if (proxies.isEmpty()) {
+                // Refresh nao achou nada e nao havia cache: fica zerado.
+                proxies = emptyList()
+                proxyCount = 0
+            }
+            // Se o refresh falhou mas havia cache, o cache continua valendo.
             proxyLoading = false
             val httpN = proxies.count { it.startsWith("http", true) }
             val socksN = proxies.count { it.startsWith("socks", true) }
-            log(if (proxyCount > 0) "Proxies OK: $proxyCount bons de $tested testados \u00b7 HTTP $httpN \u00b7 SOCKS $socksN" else "Nenhum proxy passou no teste ($tested testados)")
+            log(if (proxyCount > 0) "Proxies OK: $proxyCount bons de $tested testados · HTTP $httpN · SOCKS $socksN" else "Nenhum proxy passou no teste ($tested testados)")
         }
     }
 
@@ -492,6 +551,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         proxies = emptyList()
         proxyCount = 0
         proxyLoading = false
+        clearProxyCache()
         log("Proxies limpos (direto)")
     }
 
