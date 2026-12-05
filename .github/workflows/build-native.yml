@@ -28,33 +28,46 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Decode fixed keystore
+      - name: Restore fixed keystore
+        # Mesma chave de sempre (a assinatura NAO pode mudar: o Android
+        # recusa atualizar o app instalado com outra assinatura).
+        # Prioridade: GitHub Secret KEYSTORE_B64; fallback: arquivo do repo.
         run: |
           mkdir -p keystore
-          if [ -f keystore/ascan-native.keystore.b64 ]; then
+          if [ -n "${{ secrets.KEYSTORE_B64 }}" ]; then
+            echo "${{ secrets.KEYSTORE_B64 }}" | base64 -d > keystore/ascan-native.keystore
+            echo "keystore: do secret"
+          elif [ -f keystore/ascan-native.keystore.b64 ]; then
             base64 -d keystore/ascan-native.keystore.b64 > keystore/ascan-native.keystore
-            ls -la keystore/
+            echo "keystore: do arquivo do repo (migrar p/ secret)"
           else
-            echo "WARN: keystore b64 missing"
+            echo "ERRO: nenhum keystore disponivel (secret KEYSTORE_B64 ou arquivo no repo)"
+            exit 1
           fi
+          ls -la keystore/
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
 
-      - name: Build debug APK
-        run: gradle assembleDebug --no-daemon
+      - name: Build release APK
+        run: gradle assembleRelease --no-daemon
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
 
       - name: Prepare APK
         id: apk
         run: |
-          SRC=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          SRC=$(ls app/build/outputs/apk/release/*.apk | head -1)
           mkdir -p /tmp/release
           cp "$SRC" /tmp/release/AScan-Agent.apk
           VER=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
           CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -1 | sed -E 's/[^0-9]//g')
+          SHA=$(sha256sum /tmp/release/AScan-Agent.apk | cut -d' ' -f1)
           echo "version=$VER" >> $GITHUB_OUTPUT
           echo "code=$CODE" >> $GITHUB_OUTPUT
-          echo "APK=$SRC version=$VER code=$CODE"
+          echo "sha256=$SHA" >> $GITHUB_OUTPUT
+          echo "APK=$SRC version=$VER code=$CODE sha256=$SHA"
           ls -lh /tmp/release/AScan-Agent.apk
 
       - name: Upload APK artifact
@@ -79,8 +92,10 @@ jobs:
             https://github.com/StartStatic1/AScan-AgenT-2.0-/releases/download/native-latest/AScan-Agent.apk
 
             - Assinatura fixa (instala por cima)
-            - Scan sequencial 1→2→3
-            - Hits em Download/AScan_App/HITS
+            - Bypass de verdade: headers de navegador, UA aleatorio, HTTPS primeiro, backoff em 403/429, cooldown anti-bloqueio
+            - Testar com login real + configuracao salva entre reinicios
+            - Atualizacao com verificacao SHA-256
+            - SHA-256: `${{ steps.apk.outputs.sha256 }}`
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -89,12 +104,14 @@ jobs:
         continue-on-error: true
         run: |
           VER="${{ steps.apk.outputs.version }}"
+          SHA="${{ steps.apk.outputs.sha256 }}"
           cat > version.json << EOF
           {
             "version": "$VER",
             "min_version": "2.0.6-native",
             "force": false,
             "apk_url": "https://github.com/StartStatic1/AScan-AgenT-2.0-/releases/download/native-latest/AScan-Agent.apk",
+            "sha256": "$SHA",
             "message": "$VER — build automatico #${{ github.run_number }}. Toque em Atualizar no app."
           }
           EOF
