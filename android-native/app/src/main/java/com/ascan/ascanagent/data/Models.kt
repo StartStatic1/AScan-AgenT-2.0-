@@ -53,12 +53,12 @@ data class ScanStats(
     val comboProgress: String = ""
 )
 
-enum class AtkMode(val label: String, val timeoutSec: Long, val delayMs: Long, val retries: Int) {
-    PADRAO("Padrao", 5, 0, 1),
-    ADAPTATIVO("Adaptativo", 4, 0, 1),
-    FURTIVO("Furtivo", 7, 250, 2),
-    CAMALEAO("Camaleao", 5, 80, 1),
-    BYPASS("Bypass", 6, 120, 2)
+enum class AtkMode(val label: String, val timeoutSec: Long, val delayMs: Long, val retries: Int, val jitterMs: Long) {
+    PADRAO("Padrao", 5, 0, 1, 50),
+    ADAPTATIVO("Adaptativo", 4, 0, 1, 100),
+    FURTIVO("Furtivo", 7, 250, 2, 400),
+    CAMALEAO("Camaleao", 5, 80, 1, 250),
+    BYPASS("Bypass", 6, 120, 3, 200)
 }
 
 enum class ScanOrder(val label: String) {
@@ -82,12 +82,13 @@ data class RemoteVersion(
     val minVersion: String,
     val force: Boolean,
     val apkUrl: String,
-    val message: String
+    val message: String,
+    val sha256: String = ""
 )
 
 object AppConfig {
-    const val VERSION = "2.0.28-native"
-    const val VERSION_CODE = 228
+    const val VERSION = "2.0.29-native"
+    const val VERSION_CODE = 229
     const val TELEGRAM = "https://t.me/+UfgoBcTQpwBlMDMx"
     const val REPO_OWNER = "StartStatic1"
     const val REPO_NAME = "AScan-AgenT-2.0-"
