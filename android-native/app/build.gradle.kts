@@ -11,8 +11,8 @@ android {
         applicationId = "com.ascan.ascanagent"
         minSdk = 24
         targetSdk = 34
-        versionCode = 230
-        versionName = "2.0.30-native"
+        versionCode = 231
+        versionName = "2.0.31-native"
     }
 
     signingConfigs {
