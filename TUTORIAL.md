@@ -65,32 +65,7 @@ Antes de rodar o scan, toque em **Testar**. O app confere se cada servidor está
 
 ---
 
-## 3. Combos — a tela COMBOS
-
-O combo é o arquivo `.txt` com os logins, um por linha, no formato `usuario:senha`. Exemplo:
-
-```
-Maria123:senha123
-Joao456:abc123
-```
-
-Dá para carregar até **3 arquivos** de uma vez.
-
-- **Baixar do GitHub** — escolhe um combo que já está no repositório do app e baixa.
-- **Arquivo do celular** — escolhe um arquivo `.txt` que está no seu celular.
-- **Atualizar** — atualiza a lista de combos do GitHub.
-- **Limpar** — tira os combos carregados (os arquivos no celular não são apagados).
-
-Embaixo aparece o total de linhas. Exemplo: `Total: 134456`.
-
-### Modo combo
-
-- **Fila (1 por vez)** — testa um arquivo inteiro, depois o outro. Na tela aparece `Combo 1/2`, depois `Combo 2/2`.
-- **Misturado** — junta todos os arquivos num lote só. Na tela aparece `multi_2` (o 2 é a quantidade de arquivos) e o app testa as linhas dos dois ao mesmo tempo. Linhas repetidas nos arquivos são testadas só uma vez.
-
----
-
-## 4. Proxy — a tela PROXY
+## 3. Proxy — a tela PROXY
 
 Proxy é um endereço no meio do caminho que esconde o seu IP. Serve para o servidor não bloquear você.
 
@@ -105,7 +80,7 @@ Dica: proxy ajuda em servidor que bloqueia, mas deixa o teste mais lento. Se o s
 
 ---
 
-## 5. Rodar o scan e ler a tela
+## 4. Rodar o scan e ler a tela
 
 Toque no botão grande **SCAN**. Enquanto roda, ele vira **PARAR**.
 
@@ -155,7 +130,7 @@ Mostra tudo que o app está fazendo, linha por linha. O botão **Ver mais (+20)*
 
 ---
 
-## 6. O que fazer com os hits
+## 5. O que fazer com os hits
 
 Os hits são salvos sozinhos na pasta **Download/AScan_App/HITS** do celular:
 
@@ -170,7 +145,7 @@ Para usar na hora:
 
 ---
 
-## 7. Dicas para conseguir mais hits
+## 6. Dicas para conseguir mais hits
 
 1. **Use o modo Bypass em servidor difícil.** Servidor com proteção precisa de Bypass ou Camaleão, não de Padrão.
 2. **Deixe a 2ª passada terminar.** Quando o scan termina, o app testa de novo as credenciais que ficaram incertas (timeout, 403, 429). Não pare o app antes — é ali que aparecem hits que a primeira passada perdeu.
@@ -195,9 +170,6 @@ Porque ele não respondeu nenhuma vez. Pode estar fora do ar, com o endereço ou
 
 **Por que deu 0 hits? Isso quer dizer que o combo é ruim?**
 Não necessariamente. Pode ser o servidor OFF, o modo errado para aquele servidor, bloqueio por WAF, ou o combo realmente não tem nenhum login daquele painel. Antes de descartar o combo, tente outro servidor, mude para Bypass e deixe a 2ª passada terminar.
-
-**O app apaga meus arquivos de combo?**
-Não. O botão **Limpar** só tira o combo da tela. O arquivo continua no celular.
 
 **Os hits somem se eu fechar o app?**
 Não. Os hits ficam salvos em **Download/AScan_App/HITS** e também na pasta do app. Só a lista da tela é limpa quando você toca em **Limpar** nos HITS.
