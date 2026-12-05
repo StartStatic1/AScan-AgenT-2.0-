@@ -12,7 +12,7 @@ Simples assim: você coloca os servidores, coloca o combo, aperta SCAN e o app f
 
 ## 1. Instalar e atualizar
 
-- **Primeira vez:** baixe o APK em https://github.com/StartStatic1/AScan-AgenT-2.0-/releases e instale no celular. Se o Android perguntar, permita a instalação.
+- **Primeira vez:** instale o APK no celular. Se o Android perguntar, permita a instalação.
 - **Atualizar:** quando abrir o app e aparecer a janela **"Atualização 2.0.30-native"**, toque em **Atualizar**. O app baixa o APK novo, confere a assinatura e abre o instalador. Se quiser deixar para depois, toque em **Depois**.
 
 ---
@@ -176,4 +176,4 @@ Não. Os hits ficam salvos em **Download/AScan_App/HITS** e também na pasta do 
 
 ---
 
-*AScan AgenT — v2.0.30-native. Dúvidas e sugestões: https://github.com/StartStatic1/AScan-AgenT-2.0-*
+*AScan AgenT — v2.0.30-native.*
