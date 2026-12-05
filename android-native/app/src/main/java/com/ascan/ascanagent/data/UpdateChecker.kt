@@ -35,7 +35,8 @@ object UpdateChecker {
                     minVersion = j.optString("min_version", j.optString("version", "")),
                     force = j.optBoolean("force", false),
                     apkUrl = j.optString("apk_url", ""),
-                    message = j.optString("message", "Nova versao disponivel")
+                    message = j.optString("message", "Nova versao disponivel"),
+                    sha256 = j.optString("sha256", "")
                 )
             }
         } catch (_: Exception) {
@@ -63,12 +64,14 @@ object UpdateChecker {
     }
 
     /**
-     * Baixa o APK para cache e abre o instalador do sistema.
+     * Baixa o APK para cache, verifica o SHA-256 (quando informado no
+     * version.json) e abre o instalador do sistema.
      * @return null se ok, ou mensagem de erro
      */
     fun downloadAndInstall(
         context: Context,
         apkUrl: String,
+        expectedSha256: String = "",
         onProgress: ((Int) -> Unit)? = null
     ): String? {
         if (apkUrl.isBlank()) return "URL do APK vazia"
@@ -106,12 +109,34 @@ object UpdateChecker {
                     return "APK invalido (muito pequeno)"
                 }
 
+                // Verifica o SHA-256 antes de instalar (antes so checava o
+                // tamanho — um APK adulterado passava).
+                if (expectedSha256.isNotBlank()) {
+                    val actual = sha256Hex(outFile)
+                    if (!actual.equals(expectedSha256.trim(), ignoreCase = true)) {
+                        outFile.delete()
+                        return "SHA-256 nao confere — download rejeitado"
+                    }
+                }
+
                 installApk(context, outFile)
                 null
             }
         } catch (e: Exception) {
             e.message ?: "Falha no download"
         }
+    }
+
+    private fun sha256Hex(file: File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(32 * 1024)
+            var read: Int
+            while (input.read(buf).also { read = it } != -1) {
+                digest.update(buf, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     private fun installApk(context: Context, file: File) {
