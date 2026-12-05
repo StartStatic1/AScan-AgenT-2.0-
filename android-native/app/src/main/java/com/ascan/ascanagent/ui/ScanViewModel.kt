@@ -1,12 +1,14 @@
 package com.ascan.ascanagent.ui
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ascan.ascanagent.ScanService
@@ -37,17 +39,19 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
     private val engine = ScannerEngine()
 
-    var server1 by mutableStateOf("")
-    var server2 by mutableStateOf("")
-    var server3 by mutableStateOf("")
-    var server4 by mutableStateOf("")
-    var server5 by mutableStateOf("")
+    private val prefs = app.getSharedPreferences("ascan_prefs", Context.MODE_PRIVATE)
+
+    /** Lista dinamica de servidores (antes eram 5 campos fixos). */
+    val servers: SnapshotStateList<String> = mutableStateListOf()
 
     var threads by mutableStateOf("20")
     var mode by mutableStateOf(AtkMode.ADAPTATIVO)
     var scanOrder by mutableStateOf(ScanOrder.SEQUENCIAL)
     var comboMode by mutableStateOf(ComboMode.FILA)
     var scannerNick by mutableStateOf("")
+
+    /** Nomes dos combos online que estavam carregados (p/ restaurar). */
+    private var savedOnlineCombos: List<String> = emptyList()
 
     var loadedCombos by mutableStateOf<List<ComboSlot>>(emptyList())
     val comboCount: Int get() = loadedCombos.sumOf { it.items.size }
@@ -86,6 +90,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     var proxyPasteText by mutableStateOf("")
 
     init {
+        loadPrefs()
         engine.onStats = { s ->
             viewModelScope.launch(Dispatchers.Main.immediate) { stats = s }
         }
@@ -128,6 +133,62 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         checkUpdate()
     }
 
+    // ------------------------------------------------------------------
+    // Persistencia da configuracao (antes tudo se perdia ao fechar o app).
+    // Salva servidores, threads, modo, ordem, modo de combo, apelido e os
+    // combos ONLINE carregados (que sao baixados de novo na abertura).
+    // ------------------------------------------------------------------
+
+    fun loadPrefs() {
+        val savedServers = prefs.getStringSet("servers", null)?.toList().orEmpty()
+        servers.clear()
+        servers.addAll(savedServers.take(10))
+        if (servers.isEmpty()) servers.add("")
+        threads = prefs.getString("threads", "20") ?: "20"
+        mode = runCatching { AtkMode.valueOf(prefs.getString("mode", AtkMode.ADAPTATIVO.name) ?: "") }
+            .getOrDefault(AtkMode.ADAPTATIVO)
+        scanOrder = runCatching { ScanOrder.valueOf(prefs.getString("order", ScanOrder.SEQUENCIAL.name) ?: "") }
+            .getOrDefault(ScanOrder.SEQUENCIAL)
+        comboMode = runCatching { ComboMode.valueOf(prefs.getString("combo_mode", ComboMode.FILA.name) ?: "") }
+            .getOrDefault(ComboMode.FILA)
+        scannerNick = prefs.getString("nick", "") ?: ""
+        savedOnlineCombos = prefs.getStringSet("online_combos", null)?.toList().orEmpty()
+    }
+
+    fun savePrefs() {
+        prefs.edit()
+            .putStringSet("servers", servers.map { it.trim() }.filter { it.isNotEmpty() }.toSet())
+            .putString("threads", threads)
+            .putString("mode", mode.name)
+            .putString("order", scanOrder.name)
+            .putString("combo_mode", comboMode.name)
+            .putString("nick", scannerNick)
+            .putStringSet(
+                "online_combos",
+                loadedCombos.filter { it.source == "online" }.map { it.name }.toSet()
+            )
+            .apply()
+    }
+
+    override fun onCleared() {
+        savePrefs()
+        super.onCleared()
+    }
+
+    fun addServer() {
+        if (servers.size < 10) {
+            servers.add("")
+            savePrefs()
+        } else log("Máximo 10 servidores")
+    }
+
+    fun removeServer(index: Int) {
+        if (index !in servers.indices) return
+        servers.removeAt(index)
+        if (servers.isEmpty()) servers.add("")
+        savePrefs()
+    }
+
     fun checkUpdate() {
         viewModelScope.launch {
             val remote = withContext(Dispatchers.IO) { UpdateChecker.fetch() } ?: return@launch
@@ -155,7 +216,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             downloadProgress = 0
             downloadError = ""
             val err = withContext(Dispatchers.IO) {
-                UpdateChecker.downloadAndInstall(getApplication(), info.apkUrl) { p ->
+                UpdateChecker.downloadAndInstall(getApplication(), info.apkUrl, info.sha256) { p ->
                     viewModelScope.launch(Dispatchers.Main.immediate) { downloadProgress = p }
                 }
             }
@@ -177,7 +238,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun currentServers(): List<String> =
-        listOf(server1, server2, server3, server4, server5)
+        servers
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .map { XtreamApi.normServer(it) }
@@ -190,12 +251,14 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         if (running || probing) return
+        // 1 login real com a 1a credencial do 1o combo, quando houver.
+        val testCred = loadedCombos.firstOrNull()?.items?.firstOrNull()
         viewModelScope.launch {
             probing = true
             statusText = "Testando"
-            log("Testando ${servers.size} servidor(es)...")
+            log("Testando ${servers.size} servidor(es)..." + if (testCred != null) " (com login)" else "")
             val results = withContext(Dispatchers.IO) {
-                servers.map { host -> async { XtreamApi.probeServer(host) } }.awaitAll()
+                servers.map { host -> async { XtreamApi.probeServer(host, cred = testCred) } }.awaitAll()
             }
             probeResults = results
             ranking = results.map {
@@ -221,6 +284,25 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             val list = withContext(Dispatchers.IO) { XtreamApi.listGithubCombos() }
             comboList = list
             if (selectedCombo.isEmpty() && list.isNotEmpty()) selectedCombo = list.first().first
+            loadingCombo = false
+            restoreOnlineCombos()
+        }
+    }
+
+    /** Baixa de novo os combos online que estavam carregados antes de fechar. */
+    private fun restoreOnlineCombos() {
+        val names = savedOnlineCombos
+        if (names.isEmpty()) return
+        savedOnlineCombos = emptyList()
+        viewModelScope.launch {
+            loadingCombo = true
+            for (name in names) {
+                if (loadedCombos.size >= AppConfig.MAX_COMBOS) break
+                if (loadedCombos.any { it.name == name }) continue
+                val item = comboList.find { it.first == name } ?: continue
+                val text = withContext(Dispatchers.IO) { XtreamApi.fetchText(item.second) }
+                if (text != null) applyComboParsed(XtreamApi.parseCombo(text), item.first, "online")
+            }
             loadingCombo = false
         }
     }
@@ -253,16 +335,10 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                     val list = ArrayList<Credential>(4096)
                     cr.openInputStream(uri)?.use { input ->
                         BufferedReader(InputStreamReader(input, Charsets.UTF_8)).use { br ->
-                            br.lineSequence().forEach { raw ->
-                                val line = raw.trim()
-                                if (line.isEmpty() || line.startsWith("#")) return@forEach
-                                val i = line.indexOf(':')
-                                if (i > 0) {
-                                    val u = line.substring(0, i).trim()
-                                    val p = line.substring(i + 1).trim()
-                                    if (u.isNotEmpty() && p.isNotEmpty()) list += Credential(u, p)
-                                }
-                            }
+                            // Mesmo parse do combo online: 1o ':' separa,
+                            // senha com ':' nao quebra, linhas deduplicadas.
+                            val text = br.readText()
+                            list.addAll(XtreamApi.parseCombo(text))
                         }
                     }
                     list to displayName
@@ -295,6 +371,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         loadedCombos = loadedCombos + slot
         comboSource = source
         selectedCombo = name
+        savePrefs()
         val tag = when (source) {
             "local" -> "\ud83d\udcf1 Local"
             else -> "\u2601 Online"
@@ -306,12 +383,14 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         if (index !in loadedCombos.indices) return
         val removed = loadedCombos[index]
         loadedCombos = loadedCombos.toMutableList().also { it.removeAt(index) }
+        savePrefs()
         log("Removido: ${removed.name}")
     }
 
     fun clearCombo() {
         loadedCombos = emptyList()
         comboSource = ""
+        savePrefs()
         log("Combos limpos")
     }
 
@@ -452,6 +531,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val thr = threads.toIntOrNull()?.coerceIn(1, 64) ?: 20
+        savePrefs()
         running = true
         paused = false
         statusText = "Rodando"
@@ -479,6 +559,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         running = false
         paused = false
         statusText = "Parado"
+        savePrefs()
         try { ScanService.stop(getApplication()) } catch (_: Exception) {}
     }
 }
