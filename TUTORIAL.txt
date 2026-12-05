@@ -10,7 +10,7 @@ Versão deste tutorial: 2.0.30-native.
 
 1. Instalar e atualizar
 
-- Primeira vez: baixe o APK em https://github.com/StartStatic1/AScan-AgenT-2.0-/releases e instale no celular. Se o Android perguntar, permita a instalação.
+- Primeira vez: instale o APK no celular. Se o Android perguntar, permita a instalação.
 - Atualizar: quando abrir o app e aparecer a janela "Atualização 2.0.30-native", toque em Atualizar. O app baixa o APK novo, confere a assinatura e abre o instalador. Se quiser deixar para depois, toque em Depois.
 
 2. Configurar — a tela CONFIG
@@ -158,4 +158,4 @@ Não necessariamente. Pode ser o servidor OFF, o modo errado para aquele servido
 Os hits somem se eu fechar o app?
 Não. Os hits ficam salvos em Download/AScan_App/HITS e também na pasta do app. Só a lista da tela é limpa quando você toca em Limpar nos HITS.
 
-*AScan AgenT — v2.0.30-native. Dúvidas e sugestões: https://github.com/StartStatic1/AScan-AgenT-2.0-*
+AScan AgenT — v2.0.30-native.
