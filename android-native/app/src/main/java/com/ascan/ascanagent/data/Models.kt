@@ -87,8 +87,8 @@ data class RemoteVersion(
 )
 
 object AppConfig {
-    const val VERSION = "2.0.30-native"
-    const val VERSION_CODE = 230
+    const val VERSION = "2.0.31-native"
+    const val VERSION_CODE = 231
     const val TELEGRAM = "https://t.me/+UfgoBcTQpwBlMDMx"
     const val REPO_OWNER = "StartStatic1"
     const val REPO_NAME = "AScan-AgenT-2.0-"
