@@ -37,6 +37,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -117,6 +118,9 @@ fun HomeScreen(vm: ScanViewModel) {
     var hitsShown by remember { mutableStateOf(30) }
     var logsShown by remember { mutableStateOf(10) }
     var hitQuery by remember { mutableStateOf("") }
+    var hitServerFilter by remember { mutableStateOf("") }
+    var hitSortExpiry by remember { mutableStateOf(false) }
+    var serverMenuExpanded by remember { mutableStateOf(false) }
 
     fun snack(msg: String) {
         scope.launch { snackbarHostState.showSnackbar(msg) }
@@ -500,9 +504,57 @@ fun HomeScreen(vm: ScanViewModel) {
                             colors = fieldColors
                         )
                         Spacer(modifier = Modifier.height(6.dp))
-                        val filteredHits = if (hitQuery.isBlank()) vm.hits
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Box {
+                                TextButton(onClick = { serverMenuExpanded = true }) {
+                                    Text(
+                                        if (hitServerFilter.isBlank()) "Servidor: todos"
+                                        else "Servidor: $hitServerFilter",
+                                        color = AccentSoft, fontSize = 11.sp
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = serverMenuExpanded,
+                                    onDismissRequest = { serverMenuExpanded = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Todos os servidores") },
+                                        onClick = { hitServerFilter = ""; serverMenuExpanded = false }
+                                    )
+                                    vm.hits.map { it.server }.distinct().sorted().forEach { srv ->
+                                        DropdownMenuItem(
+                                            text = { Text(srv) },
+                                            onClick = { hitServerFilter = srv; serverMenuExpanded = false }
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                            TextButton(onClick = { hitSortExpiry = !hitSortExpiry }) {
+                                Text(
+                                    if (hitSortExpiry) "Ordem: validade" else "Ordem: recentes",
+                                    color = AccentSoft, fontSize = 11.sp
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        var filteredHits = if (hitQuery.isBlank()) vm.hits
                         else vm.hits.filter {
                             it.user.contains(hitQuery, true) || it.server.contains(hitQuery, true)
+                        }
+                        if (hitServerFilter.isNotBlank()) {
+                            filteredHits = filteredHits.filter { it.server == hitServerFilter }
+                        }
+                        if (hitSortExpiry) {
+                            // Vence antes primeiro; ilimitado/sem validade por ultimo.
+                            filteredHits = filteredHits.sortedWith(compareBy { h ->
+                                val d = h.daysLeft.filter { ch -> ch.isDigit() }.toIntOrNull()
+                                when {
+                                    h.unlimited -> Int.MAX_VALUE
+                                    d != null -> d
+                                    else -> Int.MAX_VALUE
+                                }
+                            })
                         }
                         if (filteredHits.isEmpty()) Text("Nada encontrado", color = Muted, fontSize = 11.sp)
                         else {
