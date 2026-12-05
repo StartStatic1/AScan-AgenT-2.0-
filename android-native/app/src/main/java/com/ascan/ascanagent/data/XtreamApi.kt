@@ -80,7 +80,7 @@ object XtreamApi {
         ""
     )
 
-    /** User-Agent ALEATORIO (nao round-robin) — e sem "okhttp/*" na lista. */
+    /** User-Agent ALEATORIO (nao round-robin) — e sem nenhum UA okhttp na lista. */
     fun nextUa(): String = allUas[Random.nextInt(allUas.size)]
 
     private fun randomIp(): String =
