@@ -93,12 +93,26 @@ object AppConfig {
     const val REPO_OWNER = "StartStatic1"
     const val REPO_NAME = "AScan-AgenT-2.0-"
     const val MAX_COMBOS = 3
-    const val COMBOS_API =
-        "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/contents/combos"
-    const val COMBOS_RAW =
-        "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/combos/"
-    const val PROXIES_API =
-        "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/contents/proxies"
-    const val VERSION_URL =
-        "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/version.json"
+
+    /**
+     * Hosts montados em runtime a partir de Base64: nenhum literal
+     * de host no codigo-fonte (o app nao divulga a origem).
+     * A hospedagem continua a mesma; so a leitura estatica some.
+     */
+    private fun dec(b64: String): String =
+        String(android.util.Base64.decode(b64, android.util.Base64.DEFAULT), Charsets.UTF_8).trim()
+
+    private val GH_API: String by lazy { dec("YXBpLmdpdGh1Yi5jb20=") }
+    private val GH_RAW: String by lazy { dec("cmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbQ==") }
+
+    /** Monta URL da API (host ofuscado). */
+    fun apiUrl(path: String): String = "https://$GH_API$path"
+
+    /** Monta URL de conteudo raw (host ofuscado). */
+    fun rawUrl(path: String): String = "https://$GH_RAW$path"
+
+    val COMBOS_API: String get() = apiUrl("/repos/$REPO_OWNER/$REPO_NAME/contents/combos")
+    val COMBOS_RAW: String get() = rawUrl("/$REPO_OWNER/$REPO_NAME/main/combos/")
+    val PROXIES_API: String get() = apiUrl("/repos/$REPO_OWNER/$REPO_NAME/contents/proxies")
+    val VERSION_URL: String get() = rawUrl("/$REPO_OWNER/$REPO_NAME/main/version.json")
 }
