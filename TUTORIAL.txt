@@ -63,7 +63,7 @@ Proxy é um endereço no meio do caminho que esconde o seu IP. Serve para o serv
 
 - Online — baixa proxies de listas públicas e só fica com os que passaram no teste e estão vivos. Morto não entra.
 - Offline — você cola a sua própria lista, no formato ip:porta, um por linha.
-- Repo — carrega os proxies que estão na pasta proxies do repositório.
+- Nuvem — carrega uma lista de proxies pronta.
 - Limpar — tira os proxies e o scan volta a ser direto, sem proxy.
 
 Em cima aparece quantos proxies estão carregados. Exemplo: 2000 proxies.
