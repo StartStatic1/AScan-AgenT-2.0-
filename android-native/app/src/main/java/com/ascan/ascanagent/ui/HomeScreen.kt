@@ -341,7 +341,7 @@ fun HomeScreen(vm: ScanViewModel) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Button(onClick = { vm.loadSelectedCombo() }, enabled = enabled && !vm.loadingCombo && nLoaded < AppConfig.MAX_COMBOS, colors = ButtonDefaults.buttonColors(containerColor = Card2, contentColor = Text), modifier = Modifier.weight(1f)) {
-                                if (vm.loadingCombo) CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White) else Text("Baixar do GitHub", fontSize = 12.sp)
+                                if (vm.loadingCombo) CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White) else Text("Baixar online", fontSize = 12.sp)
                             }
                             Button(onClick = { pickCombo.launch("text/*") }, enabled = enabled && !vm.loadingCombo && nLoaded < AppConfig.MAX_COMBOS, colors = ButtonDefaults.buttonColors(containerColor = Card2, contentColor = Text), modifier = Modifier.weight(1f)) { Text("Arquivo do celular", fontSize = 12.sp) }
                         }
@@ -371,7 +371,7 @@ fun HomeScreen(vm: ScanViewModel) {
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Button(onClick = { vm.loadProxiesOnline() }, enabled = enabled && !vm.proxyLoading, colors = ButtonDefaults.buttonColors(containerColor = Card2, contentColor = Text), modifier = Modifier.weight(1f)) { Text(if (vm.proxyLoading) "..." else "Online", fontSize = 11.sp) }
                             Button(onClick = { vm.showProxyPaste = true }, enabled = enabled && !vm.proxyLoading, colors = ButtonDefaults.buttonColors(containerColor = Card2, contentColor = Text), modifier = Modifier.weight(1f)) { Text("Offline", fontSize = 11.sp) }
-                            Button(onClick = { vm.loadProxiesFromRepo() }, enabled = enabled && !vm.proxyLoading, colors = ButtonDefaults.buttonColors(containerColor = Card2), modifier = Modifier.weight(1f)) { Text("Repo", fontSize = 11.sp) }
+                            Button(onClick = { vm.loadProxiesFromCloud() }, enabled = enabled && !vm.proxyLoading, colors = ButtonDefaults.buttonColors(containerColor = Card2), modifier = Modifier.weight(1f)) { Text("Nuvem", fontSize = 11.sp) }
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Button(onClick = { confirmClearProxies = true }, enabled = enabled && vm.proxyCount > 0, colors = ButtonDefaults.buttonColors(containerColor = Red), modifier = Modifier.fillMaxWidth()) { Text("Limpar", fontSize = 12.sp) }
