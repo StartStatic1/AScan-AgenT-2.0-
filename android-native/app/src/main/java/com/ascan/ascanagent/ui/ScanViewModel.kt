@@ -288,7 +288,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshCombos() {
         viewModelScope.launch {
             loadingCombo = true
-            val list = withContext(Dispatchers.IO) { XtreamApi.listGithubCombos() }
+            val list = withContext(Dispatchers.IO) { XtreamApi.listOnlineCombos() }
             comboList = list
             if (selectedCombo.isEmpty() && list.isNotEmpty()) selectedCombo = list.first().first
             loadingCombo = false
@@ -482,24 +482,24 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             val sources = listOf(
                 "http" to "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=3000&country=all&ssl=all&anonymity=all",
                 "http" to "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=5000&country=BR,US,DE,NL,FR",
-                "http" to "https://raw.githubusercontent.com/mmpx12/proxy-list/master/http.txt",
-                "http" to "https://raw.githubusercontent.com/jetkai/proxy-list/main/online-proxies/txt/proxies-http.txt",
-                "http" to "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt",
-                "http" to "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt",
-                "http" to "https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt",
-                "http" to "https://raw.githubusercontent.com/ShiftyTR/Proxy-List/master/http.txt",
-                "http" to "https://raw.githubusercontent.com/roosterkid/openproxylist/main/HTTPS_RAW.txt",
-                "http" to "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/http/data.txt",
+                "http" to AppConfig.rawUrl("mmpx12/proxy-list/master/http.txt"),
+                "http" to AppConfig.rawUrl("jetkai/proxy-list/main/online-proxies/txt/proxies-http.txt"),
+                "http" to AppConfig.rawUrl("monosans/proxy-list/main/proxies/http.txt"),
+                "http" to AppConfig.rawUrl("TheSpeedX/PROXY-List/master/http.txt"),
+                "http" to AppConfig.rawUrl("clarketm/proxy-list/master/proxy-list-raw.txt"),
+                "http" to AppConfig.rawUrl("ShiftyTR/Proxy-List/master/http.txt"),
+                "http" to AppConfig.rawUrl("roosterkid/openproxylist/main/HTTPS_RAW.txt"),
+                "http" to AppConfig.rawUrl("proxifly/free-proxy-list/main/proxies/protocols/http/data.txt"),
                 "socks5" to "https://api.proxyscrape.com/v2/?request=getproxies&protocol=socks5",
                 "socks5" to "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=5000",
-                "socks5" to "https://raw.githubusercontent.com/jetkai/proxy-list/main/online-proxies/txt/proxies-socks5.txt",
-                "socks5" to "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt",
-                "socks5" to "https://raw.githubusercontent.com/TheSpeedX/SOCKS-List/master/socks5.txt",
-                "socks5" to "https://raw.githubusercontent.com/roosterkid/openproxylist/main/SOCKS5_RAW.txt",
-                "socks5" to "https://raw.githubusercontent.com/ShiftyTR/Proxy-List/master/socks5.txt",
+                "socks5" to AppConfig.rawUrl("jetkai/proxy-list/main/online-proxies/txt/proxies-socks5.txt"),
+                "socks5" to AppConfig.rawUrl("monosans/proxy-list/main/proxies/socks5.txt"),
+                "socks5" to AppConfig.rawUrl("TheSpeedX/SOCKS-List/master/socks5.txt"),
+                "socks5" to AppConfig.rawUrl("roosterkid/openproxylist/main/SOCKS5_RAW.txt"),
+                "socks5" to AppConfig.rawUrl("ShiftyTR/Proxy-List/master/socks5.txt"),
                 "socks5" to "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/socks5/data.txt",
-                "socks5" to "https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt",
-                "socks5" to "https://raw.githubusercontent.com/prxchk/proxy-list/main/socks5.txt"
+                "socks5" to AppConfig.rawUrl("hookzof/socks5_list/master/proxy.txt"),
+                "socks5" to AppConfig.rawUrl("prxchk/proxy-list/main/socks5.txt")
             )
             // Download EM PARALELO: antes eram 20 fontes SEQUENCIAIS com
             // ate 10s cada — isso sozinho passava de 1 min. Agora o tempo
@@ -580,11 +580,11 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun loadProxiesFromRepo() {
+    fun loadProxiesFromCloud() {
         if (proxyLoading) return
         viewModelScope.launch {
             proxyLoading = true
-            log("Carregando proxies do reposit\u00f3rio...")
+            log("Carregando proxies da nuvem...")
             val found = mutableListOf<String>()
             withContext(Dispatchers.IO) {
                 val body = XtreamApi.fetchText(AppConfig.PROXIES_API, 20) ?: return@withContext
@@ -602,12 +602,12 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 } catch (_: Exception) {}
             }
-            // So-online tambem aqui: o repo entrava sem testar nada.
+            // So-online tambem aqui: a nuvem entrava sem testar nada.
             val (good, tested) = testProxyBatch(found, 600)
             proxies = good.distinct().take(2000)
             proxyCount = proxies.size
             proxyLoading = false
-            log(if (proxyCount > 0) "Repo \u00b7 $proxyCount bons de $tested testados" else "Nenhum proxy do repo passou no teste ($tested testados)")
+            log(if (proxyCount > 0) "Nuvem \u00b7 $proxyCount bons de $tested testados" else "Nenhum proxy da nuvem passou no teste ($tested testados)")
         }
     }
 
