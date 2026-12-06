@@ -714,7 +714,7 @@ object XtreamApi {
         }
     }
 
-    fun listGithubCombos(): List<Pair<String, String>> {
+    fun listOnlineCombos(): List<Pair<String, String>> {
         val body = fetchText(AppConfig.COMBOS_API) ?: return emptyList()
         return try {
             val arr = org.json.JSONArray(body)
