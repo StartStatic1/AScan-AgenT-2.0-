@@ -225,7 +225,14 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 result.update?.let { upd ->
                     if (UpdateChecker.isNewer(upd.version)) {
                         updateInfo = upd
-                        showUpdate = true
+                        if (upd.force) {
+                            // Atualizacao obrigatoria: sem "Depois".
+                            showUpdate = false
+                            licenseGate = LicenseGate.UPDATE_REQUIRED
+                            stopScanForLicense()
+                        } else {
+                            showUpdate = true
+                        }
                     }
                 }
                 if (!licensedBootDone) {
@@ -421,7 +428,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 UpdateChecker.fetch(getApplication())
             } ?: return@launch
             when {
-                UpdateChecker.isBelowMin(remote) -> {
+                UpdateChecker.isBelowMin(remote) || (remote.force && UpdateChecker.isNewer(remote.version)) -> {
                     // Abaixo da minima: trava o app ate atualizar.
                     updateInfo = remote.copy(force = true)
                     showUpdate = false

@@ -8,6 +8,7 @@ import android.os.Message
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.webkit.CookieManager
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,8 +34,11 @@ private fun openExternal(ctx: Context, url: String?): Boolean {
     if (url.isNullOrBlank()) return false
     val uri = try { Uri.parse(url) } catch (_: Exception) { return false }
     if (uri.scheme != "http" && uri.scheme != "https") return false
-    // A propria pagina do anuncio fica na WebView; o resto abre fora.
-    if (uri.path?.startsWith("/ads/") == true) return false
+    // So a pagina do anuncio no NOSSO servidor fica na WebView.
+    // Qualquer outro host (anunciante/redirect) abre fora, mesmo se
+    // o caminho dele comecar com /ads/.
+    val ownHost = try { Uri.parse(AppConfig.SERVER_BASE).host } catch (_: Exception) { null }
+    if (uri.host.equals(ownHost, ignoreCase = true) && uri.path?.startsWith("/ads/") == true) return false
     return try {
         ctx.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         true
@@ -53,6 +57,7 @@ private fun adWebView(ctx: Context, path: String): WebView {
         settings.mediaPlaybackRequiresUserGesture = true
         settings.setSupportMultipleWindows(true)
         settings.javaScriptCanOpenWindowsAutomatically = true
+        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 return openExternal(ctx, request?.url?.toString())
@@ -69,22 +74,41 @@ private fun adWebView(ctx: Context, path: String): WebView {
             override fun onCreateWindow(
                 view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?
             ): Boolean {
+                // Alguns criativos expõem a URL no hit-test; abre direto.
+                val hit = view?.hitTestResult
+                val hitUrl = hit?.extra
+                val hitIsAnchor = hit?.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                    hit?.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+                if (hitIsAnchor && !hitUrl.isNullOrBlank() && hitUrl != "about:blank" && openExternal(ctx, hitUrl)) {
+                    return true
+                }
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                 val popup = WebView(ctx)
+                popup.settings.javaScriptEnabled = true
+                popup.settings.domStorageEnabled = true
+                CookieManager.getInstance().setAcceptThirdPartyCookies(popup, true)
                 popup.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(v: WebView?, request: WebResourceRequest?): Boolean {
-                        openExternal(ctx, request?.url?.toString())
+                        val url = request?.url?.toString()
+                        if (!url.isNullOrBlank() && url != "about:blank") {
+                            openExternal(ctx, url)
+                            v?.post { v.destroy() }
+                        }
                         return true
                     }
 
                     @Deprecated("Deprecated in Java")
                     override fun shouldOverrideUrlLoading(v: WebView?, url: String?): Boolean {
-                        openExternal(ctx, url)
+                        if (!url.isNullOrBlank() && url != "about:blank") {
+                            openExternal(ctx, url)
+                            v?.post { v.destroy() }
+                        }
                         return true
                     }
                 }
                 transport.webView = popup
                 resultMsg.sendToTarget()
+                popup.postDelayed({ runCatching { popup.destroy() } }, 15_000)
                 return true
             }
         }

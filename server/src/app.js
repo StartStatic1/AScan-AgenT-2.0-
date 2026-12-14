@@ -332,7 +332,21 @@ function createApp(options = {}) {
     });
     res.end(body);
   }
-  const fail = (res, status, code, message) => sendJson(res, status, { ok: false, error: code, message });
+  const fail = (res, status, code, message) => {
+    // 426 (abaixo da minima): inclui min/latest/mensagem pro app antigo
+    // montar a tela de atualizacao obrigatoria e conseguir baixar o APK
+    // novo (sem isso o updateInfo vinha vazio e o botao nao fazia nada).
+    if (status === 426) {
+      return sendJson(res, status, {
+        ok: false, error: code, message,
+        minVersion: state.settings.minVersion,
+        latestVersion: state.settings.latestVersion,
+        updateMessage: state.settings.updateMessage || message,
+        forceUpdate: true,
+      });
+    }
+    return sendJson(res, status, { ok: false, error: code, message });
+  };
 
   function readBody(req) {
     return new Promise((resolve, reject) => {

@@ -256,6 +256,10 @@ test('versão mínima forçada: endpoint público + ativação/revalidação rec
   const blocked = await activate(code, 'celular-old', { appVersion: '2.0.31-native' });
   assert.equal(blocked.status, 426);
   assert.equal(blocked.json.error, 'upgrade_required');
+  // App antigo precisa min/latest pra montar a tela obrigatoria e baixar.
+  assert.equal(blocked.json.minVersion, '2.0.32-native');
+  assert.equal(blocked.json.latestVersion, '2.0.33-native');
+  assert.equal(blocked.json.forceUpdate, true);
   assert.equal((await activate(code, 'celular-old')).status, 200);
 });
 
@@ -289,6 +293,9 @@ test('banner Adsterra servido em /ads/banner', async () => {
   assert.equal(r.status, 200);
   assert.match(r.text, /atOptions/);
   assert.match(r.text, /320/);
+  // Regressao: rotulo PUBLICIDADE nao pode cobrir/comer o clique do anuncio.
+  assert.match(r.text, /#fallback\{[^}]*pointer-events:none/);
+  assert.match(r.text, /#slot iframe/);
 });
 
 test('social bar Adsterra servida em /ads/social', async () => {

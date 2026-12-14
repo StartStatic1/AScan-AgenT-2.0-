@@ -141,11 +141,14 @@ jobs:
               notes = f'AScan {version_name} — atualize para continuar.'
           notes = notes[:300]
           apk_sha = hashlib.sha256((root / 'app/AScan-Agent.apk').read_bytes()).hexdigest()
-          # min_version: manter 2.1.0 por enquanto (fluxo de update em
-          # teste); subir aqui quando for pra matar versão antiga.
+          # Atualizacao OBRIGATORIA (pedido do Botan): a versao minima
+          # e a propria versao publicada. Quem estiver abaixo nao usa
+          # o app ate atualizar (tela de atualizacao obrigatoria).
           (root / 'app/update.json').write_text(json.dumps({
               'version': version_name,
-              'min_version': '2.1.0-native',
+              'min_version': version_name,
+              'min_version_code': version_code,
+              'force': True,
               'apk_url': '/api/app/resources/apk',
               'sha256': apk_sha,
               'message': notes,
@@ -186,11 +189,11 @@ jobs:
           cat > version.json << EOF
           {
             "version": "$VER",
-            "min_version": "2.0.6-native",
-            "force": false,
+            "min_version": "$VER",
+            "force": true,
             "apk_url": "https://github.com/StartStatic1/AScan-AgenT-2.0-/releases/download/native-latest/AScan-Agent.apk",
             "sha256": "$SHA",
-            "message": "$VER — build automatico #${{ github.run_number }}. Toque em Atualizar no app."
+            "message": "Melhorias e correcoes para deixar o AScan mais rapido e estavel. Atualize para continuar."
           }
           EOF
           git config user.name "github-actions[bot]"
