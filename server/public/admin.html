@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>AScan — Painel de licenças</title>
+<style>
+  :root { color-scheme: dark; --bg:#0d0d0f; --card:#17171b; --line:#2a2a31; --txt:#f2f2f2; --mut:#9a9aa5; --gold:#e8b93e; --red:#e05252; --green:#4caf7d; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, sans-serif; background:var(--bg); color:var(--txt); }
+  header { padding:16px 20px; border-bottom:1px solid var(--line); display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; }
+  h1 { font-size:20px; margin:0; } h1 span { color:var(--gold); }
+  h2 { font-size:16px; margin:0 0 12px; }
+  main { padding:16px 20px 40px; max-width:1200px; margin:0 auto; display:grid; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; overflow-x:auto; }
+  .stats { display:flex; flex-wrap:wrap; gap:10px; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px 16px; min-width:120px; }
+  .stat b { font-size:22px; display:block; } .stat small { color:var(--mut); }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--mut); font-weight:600; }
+  .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px; border:1px solid var(--line); }
+  .on { color:var(--green); border-color:var(--green); } .scan { color:#111; background:var(--gold); border-color:var(--gold); font-weight:700; }
+  .bad { color:var(--red); border-color:var(--red); } .mut { color:var(--mut); }
+  button { background:#22222a; color:var(--txt); border:1px solid var(--line); border-radius:8px; padding:7px 12px; cursor:pointer; font-size:13px; }
+  button:hover { border-color:var(--gold); } button.primary { background:var(--gold); color:#111; font-weight:700; border-color:var(--gold); }
+  button.danger:hover { border-color:var(--red); color:var(--red); }
+  input, select { background:#101014; color:var(--txt); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font-size:14px; }
+  form.row { display:flex; flex-wrap:wrap; gap:10px; align-items:end; }
+  label { display:grid; gap:4px; font-size:13px; color:var(--mut); }
+  .alert-item { border-left:3px solid var(--red); padding:6px 10px; margin:6px 0; background:#1e1416; font-size:14px; }
+  .event-item { padding:6px 10px; border-bottom:1px solid var(--line); font-size:14px; }
+  #newCode { display:none; border:1px solid var(--gold); border-radius:12px; padding:14px; background:#1d1a10; }
+  #newCode code { font-size:20px; letter-spacing:1px; color:var(--gold); word-break:break-all; }
+  .actions { display:flex; flex-wrap:wrap; gap:6px; }
+  #loginOverlay { position:fixed; inset:0; background:rgba(0,0,0,.82); display:none; align-items:center; justify-content:center; padding:20px; z-index:10; }
+  #loginBox { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:28px; width:100%; max-width:380px; display:grid; gap:14px; }
+  #loginBox h2 { margin:0; font-size:20px; } #loginBox h2 span { color:var(--gold); }
+  #loginBox input { width:100%; padding:12px; font-size:15px; }
+  #loginBox button { padding:12px; font-size:15px; }
+  #deployTokenBox code { word-break:break-all; color:var(--gold); }
+</style>
+</head>
+<body>
+<div id="loginOverlay">
+  <form id="loginBox">
+    <h2>AScan <span>· Painel</span></h2>
+    <label>Token do painel
+      <input id="loginToken" type="password" autocomplete="current-password" placeholder="Cole seu token">
+    </label>
+    <button class="primary" type="submit">Entrar</button>
+  </form>
+</div>
+<header>
+  <h1>AScan <span>· Painel de licenças</span></h1>
+  <div>
+    <span class="mut" id="updatedAt"></span>
+    <button id="refreshBtn" type="button">Atualizar agora</button>
+    <button id="logoutBtn" type="button">Sair</button>
+  </div>
+</header>
+<main>
+  <section class="stats" id="stats"></section>
+
+  <section class="card">
+    <h2>Gerar código de ativação</h2>
+    <form class="row" id="createForm">
+      <label>Anotação (nome da pessoa)
+        <input id="annotation" required maxlength="120" placeholder="Ex.: João — pagou Pix">
+      </label>
+      <label>Validade (começa na 1ª ativação)
+        <select id="validity">
+          <option value="7">7 dias</option>
+          <option value="30" selected>30 dias</option>
+          <option value="90">90 dias</option>
+          <option value="365">365 dias</option>
+          <option value="lifetime">Vitalício</option>
+        </select>
+      </label>
+      <label>Aparelhos
+        <input id="maxDevices" type="number" min="1" max="10" value="1">
+      </label>
+      <button class="primary" type="submit">Gerar código</button>
+    </form>
+    <div id="newCode">
+      <p><strong>Código gerado — copie agora, ele não aparece de novo:</strong></p>
+      <code id="newCodeValue"></code>
+      <div class="actions" style="margin-top:10px">
+        <button id="copyCodeBtn" type="button">Copiar código</button>
+        <button id="copyMsgBtn" type="button">Copiar mensagem pronta</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Ativos agora <span class="mut" id="activeWindow"></span></h2>
+    <table>
+      <thead><tr>
+        <th>Quem</th><th>Código</th><th>IP</th><th>Aparelho / versão</th>
+        <th>Uso</th><th>Escaneamentos</th><th>Visto</th>
+      </tr></thead>
+      <tbody id="activeBody"><tr><td colspan="7" class="mut">Ninguém ativo agora.</td></tr></tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>Licenças</h2>
+    <table>
+      <thead><tr>
+        <th>Anotação</th><th>Código</th><th>Status</th><th>Validade</th>
+        <th>Aparelhos</th><th>Ações</th>
+      </tr></thead>
+      <tbody id="licensesBody"></tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>Alertas de abuso</h2>
+    <div id="alerts"><p class="mut">Nenhum alerta.</p></div>
+  </section>
+
+  <section class="card">
+    <h2>Versão mínima forçada</h2>
+    <form class="row" id="settingsForm">
+      <label>Versão mínima (abaixo disso o app para)
+        <input id="minVersion" placeholder="Ex.: 2.0.32-native">
+      </label>
+      <label>Última versão
+        <input id="latestVersion" placeholder="Ex.: 2.0.32-native">
+      </label>
+      <label>Mensagem de atualização
+        <input id="updateMessage" maxlength="300" placeholder="Atualize o AScan para continuar.">
+      </label>
+      <button class="primary" type="submit">Salvar</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>🚀 Auto-deploy (GitHub)</h2>
+    <p class="mut" id="deployInfo">Último deploy: conferindo…</p>
+    <p class="mut">Com o token colado no GitHub (secret <code>ASCAN_DEPLOY_TOKEN</code>), cada build novo se instala sozinho aqui — servidor + APK, sem Termux.</p>
+    <button id="showDeployToken" type="button">Mostrar token do deploy</button>
+    <p id="deployTokenBox"></p>
+  </section>
+
+  <section class="card">
+    <h2>Histórico de eventos</h2>
+    <div id="events"><p class="mut">Sem eventos ainda.</p></div>
+  </section>
+</main>
+<script>
+'use strict';
+let token = sessionStorage.getItem('ascanAdminToken') || '';
+let lastCode = '';
+let lastAnnotation = '';
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtDate = (iso) => iso ? new Date(iso).toLocaleString('pt-BR') : '—';
+const ago = (iso) => {
+  if (!iso) return '—';
+  const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+  if (s < 60) return `há ${s}s`;
+  if (s < 3600) return `há ${Math.round(s / 60)}min`;
+  if (s < 86400) return `há ${Math.round(s / 3600)}h`;
+  return fmtDate(iso);
+};
+const fmtDur = (s) => {
+  s = Number(s || 0);
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}min ${s % 60}s`;
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}min`;
+};
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    ...options,
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) { token = ''; sessionStorage.removeItem('ascanAdminToken'); askToken(); }
+  if (!res.ok) throw new Error(data.message || `Erro ${res.status}`);
+  return data;
+}
+
+function askToken() {
+  $('loginOverlay').style.display = 'flex';
+  setTimeout(() => $('loginToken').focus(), 50);
+}
+$('loginBox').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const t = $('loginToken').value.trim();
+  if (!t) return;
+  token = t;
+  sessionStorage.setItem('ascanAdminToken', token);
+  $('loginToken').value = '';
+  $('loginOverlay').style.display = 'none';
+  refresh();
+});
+
+const STATUS = {
+  active: ['Ativa', 'on'], pending: ['Aguardando ativação', ''],
+  revoked: ['Revogada', 'bad'], expired: ['Vencida', 'bad'],
+};
+
+function render(data) {
+  $('updatedAt').textContent = `Atualizado ${new Date().toLocaleTimeString('pt-BR')} · auto a cada 5s`;
+  $('activeWindow').textContent = `(visto nos últimos ${data.activeWindowSec}s)`;
+  const st = data.stats;
+  $('stats').innerHTML = [
+    [st.activeNow, 'ativos agora'], [st.scanningNow, 'escaneando agora'],
+    [st.activeLicenses, 'licenças ativas'], [st.pendingLicenses, 'aguardando ativação'],
+    [st.revokedLicenses, 'revogadas'], [st.expiredLicenses, 'vencidas'],
+    [st.totalLicenses, 'total de códigos'],
+  ].map(([n, label]) => `<div class="stat"><b>${n}</b><small>${label}</small></div>`).join('');
+
+  $('activeBody').innerHTML = data.activeNow.length ? data.activeNow.map((a) => {
+    const t = a.telemetry || {};
+    const uso = t.scanning
+      ? `<span class="badge scan">ESCANEANDO</span> ${esc(t.targetHost || '')}<br>${t.tested || 0} testados · ${t.hits || 0} hits · ${fmtDur(t.scanSeconds)}`
+      : `<span class="badge on">online</span><br><span class="mut">${t.tested || 0} testados · ${t.hits || 0} hits · ${fmtDur(t.scanSeconds)}</span>`;
+    return `<tr>
+      <td><strong>${esc(a.annotation)}</strong></td>
+      <td>···${esc(a.codeHint)}</td>
+      <td>${esc(a.ip || '—')}</td>
+      <td>${esc(a.deviceName)}<br><span class="mut">${esc(a.appVersion || '')}</span></td>
+      <td>${uso}</td>
+      <td>${a.scanCount || 0}</td>
+      <td>${ago(a.lastSeenAt)}</td>
+    </tr>`;
+  }).join('') : '<tr><td colspan="7" class="mut">Ninguém ativo agora.</td></tr>';
+
+  $('licensesBody').innerHTML = data.licenses.length ? data.licenses.map((l) => {
+    const [label, cls] = STATUS[l.status] || [l.status, ''];
+    const validade = l.validityDays === null
+      ? 'Vitalício'
+      : `${l.validityDays} dias${l.expiresAt ? `<br><span class="mut">vence ${fmtDate(l.expiresAt)} (${l.daysLeft}d)</span>` : '<br><span class="mut">começa na ativação</span>'}`;
+    const aparelhos = l.devices.length
+      ? l.devices.map((d) => `${esc(d.deviceName)} <span class="mut">(${esc(d.lastIp || '')} · ${ago(d.lastSeenAt)} · ${d.scanCount || 0} scans)</span>
+          <button data-action="release-device" data-id="${l.id}" data-key="${esc(d.deviceKey)}" title="Liberar este aparelho para trocar">liberar aparelho</button>`).join('<br>')
+      : '<span class="mut">nenhum</span>';
+    return `<tr>
+      <td><strong>${esc(l.annotation)}</strong><br><span class="mut">criado ${fmtDate(l.createdAt)}</span></td>
+      <td>···${esc(l.codeHint)}</td>
+      <td><span class="badge ${cls}">${label}</span></td>
+      <td>${validade}</td>
+      <td>${aparelhos}<br><span class="mut">limite: ${l.maxDevices}</span></td>
+      <td><div class="actions">
+        ${l.status === 'revoked'
+          ? `<button data-action="unrevoke" data-id="${l.id}">Liberar licença</button>`
+          : `<button class="danger" data-action="revoke" data-id="${l.id}">Revogar</button>`}
+        <button data-action="release-all" data-id="${l.id}">Liberar aparelhos</button>
+        <button class="danger" data-action="delete" data-id="${l.id}">Apagar</button>
+      </div></td>
+    </tr>`;
+  }).join('') : '<tr><td colspan="6" class="mut">Nenhum código gerado ainda.</td></tr>';
+
+  $('alerts').innerHTML = data.alerts.length ? data.alerts.map((e) =>
+    `<div class="alert-item"><strong>${esc(e.detail)}</strong><br>
+     <span class="mut">${fmtDate(e.at)}${e.annotation ? ` · ${esc(e.annotation)}` : ''}${e.ip ? ` · IP ${esc(e.ip)}` : ''}${e.deviceName ? ` · ${esc(e.deviceName)}` : ''}</span></div>`
+  ).join('') : '<p class="mut">Nenhum alerta.</p>';
+
+  $('events').innerHTML = data.events.length ? data.events.map((e) =>
+    `<div class="event-item">${e.severity === 'alert' ? '⚠️ ' : ''}${esc(e.detail)}
+     <span class="mut">— ${fmtDate(e.at)}${e.annotation ? ` · ${esc(e.annotation)}` : ''}${e.ip ? ` · IP ${esc(e.ip)}` : ''}</span></div>`
+  ).join('') : '<p class="mut">Sem eventos ainda.</p>';
+
+  $('deployInfo').textContent = data.lastDeploy
+    ? `Último deploy: versão ${data.lastDeploy.versionName} em ${fmtDate(data.lastDeploy.deployedAt)} · commit ${String(data.lastDeploy.commit || '').slice(0, 12)}`
+    : 'Nenhum auto-deploy ainda. Cole o token no GitHub e o próximo build se instala sozinho.';
+  if (document.activeElement.id !== 'minVersion') $('minVersion').value = data.settings.minVersion || '';
+  if (document.activeElement.id !== 'latestVersion') $('latestVersion').value = data.settings.latestVersion || '';
+  if (document.activeElement.id !== 'updateMessage') $('updateMessage').value = data.settings.updateMessage || '';
+}
+
+async function refresh() {
+  if (!token) return askToken();
+  try { render(await api('/api/admin/overview')); }
+  catch (err) { $('updatedAt').textContent = `Erro: ${err.message}`; }
+}
+
+$('createForm').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  try {
+    const data = await api('/api/admin/licenses', {
+      method: 'POST',
+      body: JSON.stringify({
+        annotation: $('annotation').value,
+        validityDays: $('validity').value === 'lifetime' ? 'lifetime' : Number($('validity').value),
+        maxDevices: Number($('maxDevices').value || 1),
+      }),
+    });
+    lastCode = data.code;
+    lastAnnotation = data.license.annotation;
+    $('newCodeValue').textContent = data.code;
+    $('newCode').style.display = 'block';
+    $('annotation').value = '';
+    refresh();
+  } catch (err) { alert(err.message); }
+});
+
+$('copyCodeBtn').addEventListener('click', () => navigator.clipboard.writeText(lastCode));
+$('copyMsgBtn').addEventListener('click', () => navigator.clipboard.writeText(
+  `Olá${lastAnnotation ? `, ${lastAnnotation}` : ''}! Seu código de ativação do AScan é:\n\n${lastCode}\n\nAbra o app, cole o código na tela de ativação e pronto. O código vale para 1 aparelho — não compartilhe.`
+));
+
+$('settingsForm').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  try {
+    await api('/api/admin/settings', {
+      method: 'PUT',
+      body: JSON.stringify({
+        minVersion: $('minVersion').value,
+        latestVersion: $('latestVersion').value,
+        updateMessage: $('updateMessage').value,
+      }),
+    });
+    alert('Versão mínima salva.');
+    refresh();
+  } catch (err) { alert(err.message); }
+});
+
+document.addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('button[data-action]');
+  if (!btn) return;
+  const { action, id, key } = btn.dataset;
+  const confirmMsg = {
+    revoke: 'Revogar esta licença? O aparelho para de funcionar na próxima revalidação.',
+    delete: 'Apagar esta licença de vez?',
+    'release-all': 'Liberar todos os aparelhos? A pessoa poderá ativar em outro celular com o mesmo código.',
+    'release-device': 'Liberar este aparelho para troca?',
+  }[action];
+  if (confirmMsg && !confirm(confirmMsg)) return;
+  const route = { revoke: 'revoke', unrevoke: 'unrevoke', delete: 'delete',
+    'release-all': 'release-devices', 'release-device': 'release-devices' }[action];
+  try {
+    await api(`/api/admin/licenses/${id}/${route}`, {
+      method: 'POST',
+      body: JSON.stringify(key ? { deviceKey: key } : {}),
+    });
+    refresh();
+  } catch (err) { alert(err.message); }
+});
+
+$('showDeployToken').addEventListener('click', async () => {
+  try {
+    const data = await api('/api/admin/deploy-token');
+    const box = $('deployTokenBox');
+    box.innerHTML = '';
+    const code = document.createElement('code');
+    code.textContent = data.token;
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.textContent = 'Copiar token';
+    copy.addEventListener('click', async () => {
+      await navigator.clipboard.writeText(data.token);
+      copy.textContent = 'Copiado ✓ — cola no secret ASCAN_DEPLOY_TOKEN do GitHub';
+    });
+    box.append(code, document.createElement('br'), copy);
+  } catch (err) { alert(err.message); }
+});
+
+$('refreshBtn').addEventListener('click', refresh);
+$('logoutBtn').addEventListener('click', () => {
+  token = ''; sessionStorage.removeItem('ascanAdminToken'); askToken();
+});
+
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>
