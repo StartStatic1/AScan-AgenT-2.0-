@@ -737,6 +737,16 @@ function createApp(options = {}) {
         });
         return res.end(html);
       }
+      if ((method === 'GET' || method === 'HEAD') && pathname === '/ads/banner') {
+        // Banner Adsterra 320x50 exibido no app (todos os ativados).
+        // A tag fica no servidor: troca sem precisar de APK novo.
+        const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'ad-banner.html'));
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store',
+        });
+        return res.end(method === 'HEAD' ? undefined : html);
+      }
       if (method === 'GET' && pathname === '/api/app/version') {
         const version = cleanText(url.searchParams.get('version'), 40);
         const { minVersion, latestVersion, updateMessage } = state.settings;
