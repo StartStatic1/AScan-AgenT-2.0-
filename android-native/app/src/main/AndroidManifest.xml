@@ -13,11 +13,14 @@
         android:maxSdkVersion="32" />
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.AScanAgent"
+        <!-- Cleartext continua ligado SO porque os servidores escaneados
+             costumam ser http. O servidor de licencas e sempre https
+             (LicenseManager recusa outro host/esquema). -->
         android:usesCleartextTraffic="true"
         android:requestLegacyExternalStorage="true">
 

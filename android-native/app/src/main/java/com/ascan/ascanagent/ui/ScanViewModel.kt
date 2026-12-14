@@ -19,6 +19,7 @@ import com.ascan.ascanagent.data.ComboSlot
 import com.ascan.ascanagent.data.Credential
 import com.ascan.ascanagent.data.Hit
 import com.ascan.ascanagent.data.HitStorage
+import com.ascan.ascanagent.data.LicenseManager
 import com.ascan.ascanagent.data.ProbeResult
 import com.ascan.ascanagent.data.RemoteVersion
 import com.ascan.ascanagent.data.ScanOrder
@@ -30,6 +31,7 @@ import com.ascan.ascanagent.data.XtreamApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
@@ -87,6 +89,22 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     var downloadProgress by mutableStateOf(-1)
     var downloadError by mutableStateOf("")
 
+    // ------------------------------------------------------------------
+    // Blindagem: gate de licenca. O app so abre a tela principal com
+    // licenca ativa conferida no servidor (revalidacao ao abrir +
+    // periodica + heartbeat). Sem licenca = tela de ativacao (so codigo).
+    // ------------------------------------------------------------------
+    enum class LicenseGate { CHECKING, NEED_ACTIVATION, ACTIVE, UPDATE_REQUIRED }
+
+    var licenseGate by mutableStateOf(LicenseGate.CHECKING)
+    var licenseMessage by mutableStateOf("")
+    var licenseInfo by mutableStateOf<LicenseManager.LicenseInfo?>(null)
+    var activating by mutableStateOf(false)
+    private var periodicJob: kotlinx.coroutines.Job? = null
+    private var licensedBootDone = false
+
+    val isLicensed: Boolean get() = licenseGate == LicenseGate.ACTIVE
+
     var showProxyPaste by mutableStateOf(false)
     var proxyPasteText by mutableStateOf("")
 
@@ -128,10 +146,174 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 paused = false
                 statusText = "Parado"
                 ScanService.stop(getApplication())
+                sendHeartbeat()
             }
         }
-        refreshCombos()
-        checkUpdate()
+        revalidateOnOpen()
+    }
+
+    // ------------------------------------------------------------------
+    // Licenca: ativacao, revalidacao (abrir + periodica) e heartbeat
+    // ------------------------------------------------------------------
+
+    /** Ao abrir: revalida no servidor antes de liberar qualquer recurso. */
+    fun revalidateOnOpen() {
+        licenseGate = LicenseGate.CHECKING
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                LicenseManager.validate(getApplication())
+            }
+            applyLicenseResult(result)
+        }
+    }
+
+    /** Tela de ativacao: so o codigo (servidor embutido, nao editavel). */
+    fun activate(code: String) {
+        if (activating) return
+        activating = true
+        licenseMessage = ""
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                LicenseManager.activate(getApplication(), code)
+            }
+            activating = false
+            applyLicenseResult(result)
+        }
+    }
+
+    private fun applyLicenseResult(result: LicenseManager.LicenseResult) {
+        when (result.status) {
+            LicenseManager.Status.ACTIVE -> {
+                licenseInfo = result.info
+                licenseMessage = ""
+                licenseGate = LicenseGate.ACTIVE
+                result.update?.let { upd ->
+                    if (UpdateChecker.isNewer(upd.version)) {
+                        updateInfo = upd
+                        showUpdate = true
+                    }
+                }
+                if (!licensedBootDone) {
+                    licensedBootDone = true
+                    refreshCombos()
+                    checkUpdate()
+                }
+                startPeriodicLicenseLoop()
+                sendHeartbeat()
+            }
+            LicenseManager.Status.UPDATE_REQUIRED -> {
+                licenseInfo = result.info ?: licenseInfo
+                updateInfo = result.update?.copy(force = true) ?: updateInfo
+                showUpdate = false
+                licenseMessage = result.message
+                licenseGate = LicenseGate.UPDATE_REQUIRED
+                stopScanForLicense()
+            }
+            LicenseManager.Status.NEED_ACTIVATION,
+            LicenseManager.Status.BAD_SIGNATURE,
+            LicenseManager.Status.OFFLINE_EXPIRED -> {
+                licenseInfo = null
+                licenseMessage = result.message
+                licenseGate = LicenseGate.NEED_ACTIVATION
+                licensedBootDone = false
+                periodicJob?.cancel()
+                periodicJob = null
+                stopScanForLicense()
+                // Recurso licenciado nao fica na mao de quem perdeu a licenca.
+                loadedCombos = loadedCombos.filter { it.source != "online" }
+                comboList = emptyList()
+                proxies = emptyList()
+                proxyCount = 0
+                clearProxyCache()
+                savePrefs()
+            }
+        }
+    }
+
+    private fun stopScanForLicense() {
+        if (running) {
+            engine.stop()
+            running = false
+            paused = false
+            statusText = "Parado"
+            try { ScanService.stop(getApplication()) } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Loop enquanto o app estiver aberto: heartbeat a cada 30s
+     * (escaneando ou nao, com contadores; janela de "ativo" do painel
+     * e 90s) e revalidacao completa a cada 5 min. Revogou/venceu no painel -> volta pra ativacao,
+     * mesmo no meio de um scan.
+     */
+    private fun startPeriodicLicenseLoop() {
+        if (periodicJob?.isActive == true) return
+        periodicJob = viewModelScope.launch {
+            var tick = 0
+            while (true) {
+                delay(30_000)
+                if (licenseGate != LicenseGate.ACTIVE) break
+                tick++
+                if (tick % 10 == 0) {
+                    val result = withContext(Dispatchers.IO) {
+                        LicenseManager.validate(getApplication())
+                    }
+                    // Falha de rede dentro da carencia volta ACTIVE;
+                    // fora dela, OFFLINE_EXPIRED trava (apply cuida).
+                    applyLicenseResult(result)
+                    if (licenseGate != LicenseGate.ACTIVE) break
+                } else {
+                    sendHeartbeat()
+                }
+            }
+        }
+    }
+
+    /**
+     * Telemetria: escaneando/pausado + contadores da sessao.
+     * O IP e registrado pelo servidor a partir da conexao.
+     */
+    fun sendHeartbeat() {
+        if (!LicenseManager.hasToken(getApplication())) return
+        val counters = LicenseManager.Counters(
+            // So o host do 1o servidor alvo, sem credencial/path.
+            targetHost = currentServers().firstOrNull()
+                ?.substringAfter("@")?.substringBefore("/") ?: "",
+            scanSeconds = stats.elapsedSec,
+            checks = stats.checks,
+            hits = stats.hits,
+            unlimited = stats.unlimited,
+            errors403 = stats.errors403,
+            errors429 = stats.errors429,
+            timeouts = stats.timeouts,
+            cpm = stats.cpm,
+            servers = currentServers().size,
+            comboLines = comboCount,
+            proxies = proxyCount,
+            threads = threads.toIntOrNull() ?: 0
+        )
+        val scanning = running && !paused
+        val isPaused = running && paused
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                LicenseManager.heartbeat(getApplication(), scanning, isPaused, counters)
+            } ?: return@launch
+            if (result.status != LicenseManager.Status.ACTIVE) {
+                applyLicenseResult(result)
+            } else {
+                licenseInfo = result.info ?: licenseInfo
+                result.update?.let { upd ->
+                    if (UpdateChecker.isBelowMin(upd)) applyLicenseResult(
+                        LicenseManager.LicenseResult(
+                            LicenseManager.Status.UPDATE_REQUIRED,
+                            upd.message,
+                            info = licenseInfo,
+                            update = upd
+                        )
+                    )
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------------
@@ -197,17 +379,32 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun checkUpdate() {
+        if (!isLicensed) return
         viewModelScope.launch {
-            val remote = withContext(Dispatchers.IO) { UpdateChecker.fetch() } ?: return@launch
-            if (UpdateChecker.isNewer(remote.version)) {
-                updateInfo = remote
-                showUpdate = true
-                log("Update: ${remote.version} \u2014 ${remote.message}")
+            val remote = withContext(Dispatchers.IO) {
+                UpdateChecker.fetch(getApplication())
+            } ?: return@launch
+            when {
+                UpdateChecker.isBelowMin(remote) -> {
+                    // Abaixo da minima: trava o app ate atualizar.
+                    updateInfo = remote.copy(force = true)
+                    showUpdate = false
+                    licenseGate = LicenseGate.UPDATE_REQUIRED
+                    stopScanForLicense()
+                }
+                UpdateChecker.isNewer(remote.version) -> {
+                    updateInfo = remote
+                    showUpdate = true
+                    log("Update: ${remote.version} \u2014 ${remote.message}")
+                }
             }
         }
     }
 
     fun dismissUpdate() {
+        // Update forcado / abaixo da minima nao se dispensa.
+        if (updateInfo?.force == true) return
+        if (licenseGate == LicenseGate.UPDATE_REQUIRED) return
         showUpdate = false
         downloadProgress = -1
         downloadError = ""
@@ -216,7 +413,23 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     fun applyUpdate() {
         val info = updateInfo ?: return
         if (info.apkUrl.isBlank()) {
-            downloadError = "URL vazia"
+            // Veio so o aviso de versao minima (426/revalidacao): buscar
+            // o apk_url no recurso de update licenciado antes de baixar.
+            viewModelScope.launch {
+                downloadProgress = 0
+                downloadError = ""
+                val fetched = withContext(Dispatchers.IO) {
+                    UpdateChecker.fetch(getApplication())
+                }
+                if (fetched == null || fetched.apkUrl.isBlank()) {
+                    downloadProgress = -2
+                    downloadError = "Atualizacao ainda nao publicada no servidor"
+                } else {
+                    updateInfo = fetched.copy(force = info.force)
+                    downloadProgress = -1
+                    applyUpdate()
+                }
+            }
             return
         }
         viewModelScope.launch {
@@ -286,9 +499,12 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshCombos() {
+        if (!isLicensed) return
         viewModelScope.launch {
             loadingCombo = true
-            val list = withContext(Dispatchers.IO) { XtreamApi.listOnlineCombos() }
+            val list = withContext(Dispatchers.IO) {
+                XtreamApi.listOnlineCombos(getApplication())
+            }
             comboList = list
             if (selectedCombo.isEmpty() && list.isNotEmpty()) selectedCombo = list.first().first
             loadingCombo = false
@@ -307,7 +523,10 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 if (loadedCombos.size >= AppConfig.MAX_COMBOS) break
                 if (loadedCombos.any { it.name == name }) continue
                 val item = comboList.find { it.first == name } ?: continue
-                val text = withContext(Dispatchers.IO) { XtreamApi.fetchText(item.second) }
+                val text = LicenseManager.cachedComboText(item.first)
+                    ?: withContext(Dispatchers.IO) {
+                        LicenseManager.getLicensedText(getApplication(), item.second, 60)
+                    }
                 if (text != null) applyComboParsed(XtreamApi.parseCombo(text), item.first, "online")
             }
             loadingCombo = false
@@ -315,10 +534,14 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadSelectedCombo() {
+        if (!isLicensed) { log("Licenca inativa"); return }
         val item = comboList.find { it.first == selectedCombo } ?: return
         viewModelScope.launch {
             loadingCombo = true
-            val text = withContext(Dispatchers.IO) { XtreamApi.fetchText(item.second) }
+            val text = LicenseManager.cachedComboText(item.first)
+                ?: withContext(Dispatchers.IO) {
+                    LicenseManager.getLicensedText(getApplication(), item.second, 60)
+                }
             if (text != null) applyComboParsed(XtreamApi.parseCombo(text), item.first, "online")
             else log("Falha ao baixar combo")
             loadingCombo = false
@@ -466,84 +689,48 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().remove("proxies_cache").apply()
     }
 
+    /**
+     * Proxies online: SOMENTE do servidor licenciado (com token).
+     * As listas publicas que o app baixava direto nao existem mais —
+     * quem nao tem licenca ativa nao recebe proxy nenhum.
+     * O teste de quais estao vivos continua no aparelho (so-online).
+     */
     fun loadProxiesOnline() {
+        if (!isLicensed) { log("Licenca inativa"); return }
         if (proxyLoading) return
         viewModelScope.launch {
             proxyLoading = true
-            // Cache: mostra a ultima lista boa na hora e atualiza em 2o plano.
             val cached = loadProxyCache()
             if (cached.isNotEmpty() && proxies.isEmpty()) {
                 proxies = cached
                 proxyCount = cached.size
-                log("Proxies em cache: $proxyCount (atualizando…)")
+                log("Proxies em cache: $proxyCount (atualizando\u2026)")
             } else {
-                log("Baixando e filtrando proxies...")
+                log("Baixando proxies do servidor\u2026")
             }
-            val sources = listOf(
-                "http" to "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=3000&country=all&ssl=all&anonymity=all",
-                "http" to "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=5000&country=BR,US,DE,NL,FR",
-                "http" to AppConfig.rawUrl("mmpx12/proxy-list/master/http.txt"),
-                "http" to AppConfig.rawUrl("jetkai/proxy-list/main/online-proxies/txt/proxies-http.txt"),
-                "http" to AppConfig.rawUrl("monosans/proxy-list/main/proxies/http.txt"),
-                "http" to AppConfig.rawUrl("TheSpeedX/PROXY-List/master/http.txt"),
-                "http" to AppConfig.rawUrl("clarketm/proxy-list/master/proxy-list-raw.txt"),
-                "http" to AppConfig.rawUrl("ShiftyTR/Proxy-List/master/http.txt"),
-                "http" to AppConfig.rawUrl("roosterkid/openproxylist/main/HTTPS_RAW.txt"),
-                "http" to AppConfig.rawUrl("proxifly/free-proxy-list/main/proxies/protocols/http/data.txt"),
-                "socks5" to "https://api.proxyscrape.com/v2/?request=getproxies&protocol=socks5",
-                "socks5" to "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=5000",
-                "socks5" to AppConfig.rawUrl("jetkai/proxy-list/main/online-proxies/txt/proxies-socks5.txt"),
-                "socks5" to AppConfig.rawUrl("monosans/proxy-list/main/proxies/socks5.txt"),
-                "socks5" to AppConfig.rawUrl("TheSpeedX/SOCKS-List/master/socks5.txt"),
-                "socks5" to AppConfig.rawUrl("roosterkid/openproxylist/main/SOCKS5_RAW.txt"),
-                "socks5" to AppConfig.rawUrl("ShiftyTR/Proxy-List/master/socks5.txt"),
-                "socks5" to "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/socks5/data.txt",
-                "socks5" to AppConfig.rawUrl("hookzof/socks5_list/master/proxy.txt"),
-                "socks5" to AppConfig.rawUrl("prxchk/proxy-list/main/socks5.txt")
-            )
-            // Download EM PARALELO: antes eram 20 fontes SEQUENCIAIS com
-            // ate 10s cada — isso sozinho passava de 1 min. Agora o tempo
-            // total e o da fonte mais lenta (~2-5s).
-            val done = AtomicInteger(0)
-            val lists = withContext(Dispatchers.IO) {
-                sources.map { (scheme, u) ->
-                    async {
-                        val t = XtreamApi.fetchText(u, 8)
-                        val n = done.incrementAndGet()
-                        val list = mutableListOf<String>()
-                        if (t != null) {
-                            t.lineSequence().forEach { line ->
-                                parseProxyLine(line, scheme)?.let { list += it }
-                            }
-                        }
-                        withContext(Dispatchers.Main) {
-                            log(
-                                if (t != null) "Baixando fontes $n/${sources.size}… (+${list.size})"
-                                else "Baixando fontes $n/${sources.size}… (sem resposta)"
-                            )
-                        }
-                        list
-                    }
-                }.awaitAll()
+            val lines = withContext(Dispatchers.IO) {
+                LicenseManager.fetchProxies(getApplication())
             }
-            val raw = lists.flatten().distinct().take(8000)
-            // So-online: testa uma amostra bem maior e mantem SO quem
-            // passou — sem completar a lista com nao-testados.
+            val raw = lines.mapNotNull { parseProxyLine(it, "http") }
+                .distinct().take(8000)
+            if (raw.isEmpty()) {
+                proxyLoading = false
+                log("Servidor nao entregou proxies (licenca/rede?)")
+                return@launch
+            }
             val (good, tested) = testProxyBatch(raw, 600)
             if (good.isNotEmpty()) {
                 proxies = good.distinct().take(2000)
                 proxyCount = proxies.size
                 saveProxyCache(proxies)
             } else if (proxies.isEmpty()) {
-                // Refresh nao achou nada e nao havia cache: fica zerado.
                 proxies = emptyList()
                 proxyCount = 0
             }
-            // Se o refresh falhou mas havia cache, o cache continua valendo.
             proxyLoading = false
             val httpN = proxies.count { it.startsWith("http", true) }
             val socksN = proxies.count { it.startsWith("socks", true) }
-            log(if (proxyCount > 0) "Proxies OK: $proxyCount bons de $tested testados · HTTP $httpN · SOCKS $socksN" else "Nenhum proxy passou no teste ($tested testados)")
+            log(if (proxyCount > 0) "Proxies OK: $proxyCount bons de $tested testados \u00b7 HTTP $httpN \u00b7 SOCKS $socksN" else "Nenhum proxy passou no teste ($tested testados)")
         }
     }
 
@@ -580,38 +767,18 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun loadProxiesFromCloud() {
-        if (proxyLoading) return
-        viewModelScope.launch {
-            proxyLoading = true
-            log("Carregando proxies da nuvem...")
-            val found = mutableListOf<String>()
-            withContext(Dispatchers.IO) {
-                val body = XtreamApi.fetchText(AppConfig.PROXIES_API, 20) ?: return@withContext
-                try {
-                    val arr = org.json.JSONArray(body)
-                    for (i in 0 until arr.length()) {
-                        val o = arr.getJSONObject(i)
-                        val name = o.optString("name")
-                        val dl = o.optString("download_url")
-                        if (!name.endsWith(".txt", true)) continue
-                        val t = XtreamApi.fetchText(dl, 20) ?: continue
-                        t.lineSequence().forEach { line ->
-                            parseProxyLine(line, "http")?.let { found += it }
-                        }
-                    }
-                } catch (_: Exception) {}
-            }
-            // So-online tambem aqui: a nuvem entrava sem testar nada.
-            val (good, tested) = testProxyBatch(found, 600)
-            proxies = good.distinct().take(2000)
-            proxyCount = proxies.size
-            proxyLoading = false
-            log(if (proxyCount > 0) "Nuvem \u00b7 $proxyCount bons de $tested testados" else "Nenhum proxy da nuvem passou no teste ($tested testados)")
-        }
-    }
+    /**
+     * Botao "Nuvem": mesma fonte licenciada do botao "Online"
+     * (servidor do Botan, com token). Mantido como atalho separado
+     * so para nao mudar a tela; as duas vias sao a mesma agora.
+     */
+    fun loadProxiesFromCloud() = loadProxiesOnline()
 
     fun start() {
+        if (!isLicensed) {
+            log("Licenca inativa \u2014 ative para escanear")
+            return
+        }
         val servers = currentServers()
         if (servers.isEmpty()) {
             log("Informe ao menos 1 servidor")
@@ -630,6 +797,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         stats = ScanStats(totalCombo = comboCount, proxies = proxyCount)
         try { ScanService.start(getApplication()) } catch (_: Exception) {}
         engine.start(servers, loadedCombos, thr, mode, proxies, scanOrder, comboMode, scannerNick.trim())
+        sendHeartbeat()
     }
 
     fun togglePause() {
@@ -643,6 +811,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             paused = true
             statusText = "Pausado"
         }
+            sendHeartbeat()
     }
 
     fun stop() {
@@ -652,5 +821,6 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         statusText = "Parado"
         savePrefs()
         try { ScanService.stop(getApplication()) } catch (_: Exception) {}
+        sendHeartbeat()
     }
 }

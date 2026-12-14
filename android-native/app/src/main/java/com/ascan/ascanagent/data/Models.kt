@@ -83,36 +83,38 @@ data class RemoteVersion(
     val force: Boolean,
     val apkUrl: String,
     val message: String,
-    val sha256: String = ""
+    val sha256: String = "",
+    /** Versão mínima obrigatória (versionCode). 0 = sem mínimo. */
+    val minVersionCode: Int = 0
 )
 
 object AppConfig {
-    const val VERSION = "2.0.31-native"
-    const val VERSION_CODE = 231
+    const val VERSION = "2.1.0-native"
+    const val VERSION_CODE = 300
     const val TELEGRAM = "https://t.me/+UfgoBcTQpwBlMDMx"
-    const val REPO_OWNER = "StartStatic1"
-    const val REPO_NAME = "AScan-AgenT-2.0-"
     const val MAX_COMBOS = 3
 
     /**
-     * Hosts montados em runtime a partir de Base64: nenhum literal
-     * de host no codigo-fonte (o app nao divulga a origem).
-     * A hospedagem continua a mesma; so a leitura estatica some.
+     * Servidor de licenças/recursos, embutido no APK. NUNCA aparece na
+     * tela de ativação (só o código é digitado) e não é editável pelo
+     * usuário. Configurável no build (env ASCAN_SERVER_BASE ->
+     * BuildConfig), com este placeholder como padrão.
+     *
+     * Combos, proxies e atualização vêm TODOS daqui, atrás da licença.
+     * Nenhuma referência a repositório de origem existe no app.
      */
-    private fun dec(b64: String): String =
-        String(android.util.Base64.decode(b64, android.util.Base64.DEFAULT), Charsets.UTF_8).trim()
+    val SERVER_BASE: String get() = com.ascan.ascanagent.BuildConfig.ASCAN_SERVER_BASE
 
-    private val GH_API: String by lazy { dec("YXBpLmdpdGh1Yi5jb20=") }
-    private val GH_RAW: String by lazy { dec("cmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbQ==") }
-
-    /** Monta URL da API (host ofuscado). */
-    fun apiUrl(path: String): String = "https://$GH_API$path"
-
-    /** Monta URL de conteudo raw (host ofuscado). */
-    fun rawUrl(path: String): String = "https://$GH_RAW$path"
-
-    val COMBOS_API: String get() = apiUrl("/repos/$REPO_OWNER/$REPO_NAME/contents/combos")
-    val COMBOS_RAW: String get() = rawUrl("/$REPO_OWNER/$REPO_NAME/main/combos/")
-    val PROXIES_API: String get() = apiUrl("/repos/$REPO_OWNER/$REPO_NAME/contents/proxies")
-    val VERSION_URL: String get() = rawUrl("/$REPO_OWNER/$REPO_NAME/main/version.json")
+    /**
+     * SHA-256 (hex) do certificado de assinatura oficial — placeholder
+     * configurável no build (env ASCAN_SIGNING_SHA256). Vazio = ainda
+     * não preenchido: o app manda o hash real ao servidor na ativação/
+     * revalidação e o servidor pode barrar assinatura desconhecida.
+     * Preenchido = APK reassinado (mod) nem ativa.
+     * Obter com: keytool -list -v -keystore <keystore> (campo SHA256,
+     * sem os dois-pontos), ou do APK assinado com apksigner verify
+     * --print-certs.
+     */
+    val EXPECTED_SIGNING_SHA256: String
+        get() = com.ascan.ascanagent.BuildConfig.ASCAN_SIGNING_SHA256
 }

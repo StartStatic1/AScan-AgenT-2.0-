@@ -7,7 +7,6 @@ import android.os.Build
 import androidx.core.content.FileProvider
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -20,28 +19,24 @@ object UpdateChecker {
         .followSslRedirects(true)
         .build()
 
-    fun fetch(): RemoteVersion? {
-        return try {
-            val req = Request.Builder()
-                .url(AppConfig.VERSION_URL)
-                .header("User-Agent", "AScanAgent/${AppConfig.VERSION}")
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                val body = resp.body?.string() ?: return null
-                val j = JSONObject(body)
-                RemoteVersion(
-                    version = j.optString("version", ""),
-                    minVersion = j.optString("min_version", j.optString("version", "")),
-                    force = j.optBoolean("force", false),
-                    apkUrl = j.optString("apk_url", ""),
-                    message = j.optString("message", "Nova versao disponivel"),
-                    sha256 = j.optString("sha256", "")
-                )
-            }
-        } catch (_: Exception) {
-            null
+    /**
+     * Metadados de atualizacao vindos do servidor licenciado
+     * (GET /api/app/resources/update com o token). Nao existe mais
+     * arquivo publico de versao nem URL de APK fora do servidor.
+     */
+    fun fetch(context: Context): RemoteVersion? =
+        LicenseManager.fetchUpdate(context)
+
+    /**
+     * true se esta versao esta abaixo da minima obrigatoria do servidor
+     * (por versionCode, preferido, ou pelo nome da versao minima).
+     * Abaixo da minima o app nao abre: so a tela de atualizacao.
+     */
+    fun isBelowMin(remote: RemoteVersion): Boolean {
+        if (remote.minVersionCode > 0) {
+            return AppConfig.VERSION_CODE < remote.minVersionCode
         }
+        return remote.minVersion.isNotBlank() && isNewer(remote.minVersion)
     }
 
     fun isNewer(remote: String, local: String = AppConfig.VERSION): Boolean {
@@ -64,8 +59,9 @@ object UpdateChecker {
     }
 
     /**
-     * Baixa o APK para cache, verifica o SHA-256 (quando informado no
-     * version.json) e abre o instalador do sistema.
+     * Baixa o APK (metadados sempre do servidor licenciado; o arquivo
+     * pode estar nele, com token, ou em https externo sem token e com
+     * SHA-256 obrigatorio), verifica o hash e abre o instalador.
      * @return null se ok, ou mensagem de erro
      */
     fun downloadAndInstall(
@@ -75,11 +71,24 @@ object UpdateChecker {
         onProgress: ((Int) -> Unit)? = null
     ): String? {
         if (apkUrl.isBlank()) return "URL do APK vazia"
+        // No servidor licenciado: vai com token. Fora dele: so https,
+        // SEM token (nunca vaza) e so com SHA-256 conferido abaixo.
+        val licensedUrl = LicenseManager.resolveLicensedUrl(apkUrl)
+        val downloadUrl = licensedUrl
+            ?: apkUrl.takeIf { it.startsWith("https://", true) }
+            ?: return "URL de atualizacao nao aceita"
+        if (licensedUrl == null && expectedSha256.isBlank()) {
+            return "Atualizacao externa sem SHA-256 — recusada"
+        }
         return try {
-            val req = Request.Builder()
-                .url(apkUrl)
+            val builder = Request.Builder()
+                .url(downloadUrl)
                 .header("User-Agent", "AScanAgent/${AppConfig.VERSION}")
-                .build()
+            if (licensedUrl != null) {
+                builder.header("Authorization", "Bearer ${LicenseManager.token(context)}")
+                builder.header("X-Device-Id", LicenseManager.deviceId(context))
+            }
+            val req = builder.build()
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return "HTTP ${resp.code}"
                 val body = resp.body ?: return "Resposta vazia"

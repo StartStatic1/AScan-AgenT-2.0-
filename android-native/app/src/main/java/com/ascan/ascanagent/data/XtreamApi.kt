@@ -714,24 +714,12 @@ object XtreamApi {
         }
     }
 
-    fun listOnlineCombos(): List<Pair<String, String>> {
-        val body = fetchText(AppConfig.COMBOS_API) ?: return emptyList()
-        return try {
-            val arr = org.json.JSONArray(body)
-            val out = mutableListOf<Pair<String, String>>()
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                val name = o.optString("name")
-                val dl = o.optString("download_url")
-                if (name.endsWith(".txt", true) || name.endsWith(".csv", true)) {
-                    out += name to dl
-                }
-            }
-            out.sortedBy { it.first.lowercase() }
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
+    /**
+     * Combos online: agora so pelo servidor licenciado, com o token da
+     * licenca (LicenseManager). Sem licenca ativa, lista vazia.
+     */
+    fun listOnlineCombos(context: android.content.Context): List<Pair<String, String>> =
+        LicenseManager.listCombos(context)
 
     /**
      * Parse de combo corrigido: separa usuario/senha so no PRIMEIRO ':'

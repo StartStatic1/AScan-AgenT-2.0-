@@ -11,8 +11,17 @@ android {
         applicationId = "com.ascan.ascanagent"
         minSdk = 24
         targetSdk = 34
-        versionCode = 231
-        versionName = "2.0.31-native"
+        versionCode = 300
+        versionName = "2.1.0-native"
+
+        // Servidor de licencas embutido (placeholder configuravel no build).
+        // CI: definir ASCAN_SERVER_BASE / ASCAN_SIGNING_SHA256 nos Secrets
+        // quando o servidor e o hash oficial estiverem prontos.
+        val serverBase = System.getenv("ASCAN_SERVER_BASE")?.ifBlank { null }
+            ?: "https://ascan.streamflixvip.online"
+        buildConfigField("String", "ASCAN_SERVER_BASE", "\"$serverBase\"")
+        val signingSha = System.getenv("ASCAN_SIGNING_SHA256")?.ifBlank { null } ?: ""
+        buildConfigField("String", "ASCAN_SIGNING_SHA256", "\"$signingSha\"")
     }
 
     signingConfigs {
@@ -36,6 +45,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -63,6 +73,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     composeOptions {
         kotlinCompilerExtensionVersion = "1.5.14"
