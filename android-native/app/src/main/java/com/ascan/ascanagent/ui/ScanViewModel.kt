@@ -51,17 +51,26 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         .setMaxStreams(4)
         .setAudioAttributes(
             AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                 .build()
         )
         .build()
     private val hitSoundId: Int =
         hitSoundPool.load(app, R.raw.tiro_14, 1)
+    @Volatile private var hitSoundLoaded = false
     @Volatile private var lastHitSoundAt = 0L
+
+    init {
+        // SoundPool carrega async: hit antes do load tocaria silencio.
+        hitSoundPool.setOnLoadCompleteListener { _, _, status ->
+            if (status == 0) hitSoundLoaded = true
+        }
+    }
 
     private fun playHitSound() {
         val now = System.currentTimeMillis()
+        if (!hitSoundLoaded) return
         if (now - lastHitSoundAt < 250) return // hits em rajada nao viram metralhadora
         lastHitSoundAt = now
         runCatching { hitSoundPool.play(hitSoundId, 1f, 1f, 1, 0, 1f) }
