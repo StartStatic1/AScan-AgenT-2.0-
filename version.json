@@ -1,8 +1,8 @@
 {
-  "version": "2.0.31-native",
+  "version": "2.1.0-native",
   "min_version": "2.0.6-native",
   "force": false,
   "apk_url": "https://github.com/StartStatic1/AScan-AgenT-2.0-/releases/download/native-latest/AScan-Agent.apk",
-  "sha256": "d14c94ea0fc91a6949900ab4d9434f19c3725bb9d90c0bbf32b3bb821cc8455c",
-  "message": "2.0.31-native — build automatico #136. Toque em Atualizar no app."
+  "sha256": "ec4ca08545a35bd6b173cba990e1173dbed4e5e9401951f765f5bb2585195bff",
+  "message": "2.1.0-native — build automatico #138. Toque em Atualizar no app."
 }
