@@ -283,3 +283,10 @@ test('helpers: sanitizeTargetHost e compareVersions', () => {
   assert.equal(compareVersions('2.0.32', '2.0.32-native'), 0);
   assert.equal(compareVersions('2.1.0', '2.0.99'), 1);
 });
+
+test('banner Adsterra servido em /ads/banner', async () => {
+  const r = await req('GET', '/ads/banner');
+  assert.equal(r.status, 200);
+  assert.match(r.text, /atOptions/);
+  assert.match(r.text, /320/);
+});
