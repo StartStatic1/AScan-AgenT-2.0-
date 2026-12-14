@@ -89,8 +89,8 @@ data class RemoteVersion(
 )
 
 object AppConfig {
-    const val VERSION = "2.1.3-native"
-    const val VERSION_CODE = 303
+    const val VERSION = "2.1.4-native"
+    const val VERSION_CODE = 304
     const val TELEGRAM = "https://t.me/+UfgoBcTQpwBlMDMx"
     const val MAX_COMBOS = 3
 
