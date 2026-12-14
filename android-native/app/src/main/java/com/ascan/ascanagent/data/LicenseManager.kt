@@ -574,6 +574,9 @@ object LicenseManager {
                 }
         } catch (_: Exception) {
             null
+        } catch (_: OutOfMemoryError) {
+            // Recurso grande demais p/ memoria do aparelho: nao derruba o app.
+            null
         }
     }
 
@@ -609,47 +612,10 @@ object LicenseManager {
             }
             if (out.isNotEmpty()) return out
         }
-        // Servidor antigo sem /list: caminho anterior (arquivo inteiro).
-        val body = getLicensedText(context, "/api/app/resources/combos", timeoutSec = 60)
-            ?: return emptyList()
-        val trimmed = body.trim()
-        // Compatibilidade: se um dia o servidor devolver JSON de lista.
-        if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
-            val arr: JSONArray = runCatching {
-                if (trimmed.startsWith("[")) JSONArray(trimmed)
-                else JSONObject(trimmed).optJSONArray("combos") ?: JSONArray()
-            }.getOrDefault(JSONArray())
-            val out = mutableListOf<Pair<String, String>>()
-            for (i in 0 until arr.length()) {
-                val item = arr.optJSONObject(i) ?: continue
-                val name = firstString(item, "name", "nome", "file", "filename")
-                val rawUrl = firstString(item, "url", "download_url", "path", "href")
-                val url = resolveLicensedUrl(rawUrl)
-                if (name.isNotBlank() && url != null) out += name to url
-            }
-            if (out.isNotEmpty()) return out.sortedBy { it.first.lowercase() }
-        }
-        val sections = LinkedHashMap<String, StringBuilder>()
-        var current = "Combos online"
-        sections[current] = StringBuilder()
-        val header = Regex("^#\\s*=+\\s*(.+?)\\s*=+\\s*$")
-        for (line in body.lineSequence()) {
-            val m = header.matchEntire(line.trim())
-            if (m != null) {
-                current = m.groupValues[1].trim()
-                if (!sections.containsKey(current)) sections[current] = StringBuilder()
-            } else {
-                sections.getValue(current).appendLine(line)
-            }
-        }
-        val usable = sections.entries
-            .map { it.key to it.value.toString() }
-            .filter { (_, text) -> text.lineSequence().any { l ->
-                val t = l.trim(); t.isNotEmpty() && !t.startsWith("#")
-            } }
-        comboCache = usable.toMap()
-        val url = resolveLicensedUrl("/api/app/resources/combos") ?: return emptyList()
-        return usable.map { it.first to url }
+        // Sem lista leve = sem combos. NUNCA baixar o arquivo inteiro
+        // (~45 MB) so pra listar: era isso que travava e fechava o app
+        // (memoria) na 2.1.0.
+        return emptyList()
     }
 
     /**

@@ -529,7 +529,12 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                     ?: withContext(Dispatchers.IO) {
                         LicenseManager.getLicensedText(getApplication(), item.second, 60)
                     }
-                if (text != null) applyComboParsed(XtreamApi.parseCombo(text), item.first, "online")
+                if (text != null) {
+                    // Parse FORA da thread principal: na tela ele travava
+                    // e o Android fechava o app.
+                    val items = withContext(Dispatchers.IO) { XtreamApi.parseCombo(text) }
+                    applyComboParsed(items, item.first, "online")
+                }
             }
             loadingCombo = false
         }
@@ -544,8 +549,11 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 ?: withContext(Dispatchers.IO) {
                     LicenseManager.getLicensedText(getApplication(), item.second, 60)
                 }
-            if (text != null) applyComboParsed(XtreamApi.parseCombo(text), item.first, "online")
-            else log("Falha ao baixar combo")
+            if (text != null) {
+                val items = withContext(Dispatchers.IO) { XtreamApi.parseCombo(text) }
+                if (items.isEmpty()) log("Combo vazio ou invalido")
+                else applyComboParsed(items, item.first, "online")
+            } else log("Falha ao baixar combo")
             loadingCombo = false
         }
     }
@@ -564,13 +572,14 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                             if (idx >= 0) displayName = c.getString(idx) ?: displayName
                         }
                     }
-                    val list = ArrayList<Credential>(4096)
+                    var list: List<Credential> = emptyList()
                     cr.openInputStream(uri)?.use { input ->
                         BufferedReader(InputStreamReader(input, Charsets.UTF_8)).use { br ->
-                            // Mesmo parse do combo online: 1o ':' separa,
-                            // senha com ':' nao quebra, linhas deduplicadas.
-                            val text = br.readText()
-                            list.addAll(XtreamApi.parseCombo(text))
+                            // Streaming linha a linha (sem readText do
+                            // arquivo inteiro na memoria).
+                            list = XtreamApi.parseComboLines(
+                                generateSequence { br.readLine() }
+                            )
                         }
                     }
                     list to displayName

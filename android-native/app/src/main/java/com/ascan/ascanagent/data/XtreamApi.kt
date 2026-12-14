@@ -726,20 +726,38 @@ object XtreamApi {
      * (senha com ':' nao e truncada) e deduplica as linhas, mantendo a
      * ordem. '|' e ';' continuam valendo como separador.
      */
-    fun parseCombo(text: String): List<Credential> {
-        val seen = LinkedHashSet<String>()
-        val out = ArrayList<Credential>()
-        text.lineSequence().forEach { raw ->
+    fun parseCombo(text: String): List<Credential> =
+        parseComboLines(text.lineSequence())
+
+    /**
+     * Parse linha a linha (streaming) com teto de credenciais: combo
+     * gigante nao estoura a memoria nem trava a tela. Deve rodar fora
+     * da thread principal (Dispatchers.IO).
+     */
+    fun parseComboLines(lines: Sequence<String>): List<Credential> {
+        val seen = HashSet<Long>()
+        val out = ArrayList<Credential>(4096)
+        for (raw in lines) {
+            if (out.size >= MAX_COMBO_LINES) break
             val line = raw.trim()
-            if (line.isEmpty() || line.startsWith("#")) return@forEach
-            val norm = line.replace('|', ':').replace(';', ':')
+            if (line.isEmpty() || line.startsWith("#")) continue
+            val norm = if ('|' in line || ';' in line)
+                line.replace('|', ':').replace(';', ':') else line
             val i = norm.indexOf(':')
-            if (i <= 0) return@forEach
+            if (i <= 0) continue
             val u = norm.substring(0, i).trim()
             val p = norm.substring(i + 1).trim()
-            if (u.isEmpty() || p.isEmpty()) return@forEach
-            if (seen.add("$u:$p")) out += Credential(u, p)
+            if (u.isEmpty() || p.isEmpty()) continue
+            // dedupe por hash (sem guardar outra copia de cada linha)
+            var h = 1125899906842597L
+            for (c in u) h = h * 31 + c.code
+            h = h * 31 + 58
+            for (c in p) h = h * 31 + c.code
+            if (seen.add(h)) out += Credential(u, p)
         }
         return out
     }
+
+    /** Teto por combo: acima disso o aparelho trava/fecha (memoria). */
+    const val MAX_COMBO_LINES = 300_000
 }
