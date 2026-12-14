@@ -1,1 +1,1 @@
-Teste de servidor rapido com resultado em segundos (antes ficava girando). Atualize!
+Banner de anuncio na tela inicial. Atualize!
