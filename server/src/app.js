@@ -737,10 +737,10 @@ function createApp(options = {}) {
         });
         return res.end(html);
       }
-      if ((method === 'GET' || method === 'HEAD') && pathname === '/ads/banner') {
+      if ((method === 'GET' || method === 'HEAD') && (pathname === '/ads/banner' || pathname === '/ads/social')) {
         // Banner Adsterra 320x50 exibido no app (todos os ativados).
         // A tag fica no servidor: troca sem precisar de APK novo.
-        const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'ad-banner.html'));
+        const html = fs.readFileSync(path.join(__dirname, '..', 'public', pathname === '/ads/social' ? 'ad-social.html' : 'ad-banner.html'));
         res.writeHead(200, {
           'content-type': 'text/html; charset=utf-8',
           'cache-control': 'no-store',
