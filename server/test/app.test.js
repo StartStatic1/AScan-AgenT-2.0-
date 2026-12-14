@@ -290,3 +290,9 @@ test('banner Adsterra servido em /ads/banner', async () => {
   assert.match(r.text, /atOptions/);
   assert.match(r.text, /320/);
 });
+
+test('social bar Adsterra servida em /ads/social', async () => {
+  const r = await req('GET', '/ads/social');
+  assert.equal(r.status, 200);
+  assert.match(r.text, /bauval\.org\/14\//);
+});
