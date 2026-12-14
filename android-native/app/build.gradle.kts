@@ -11,8 +11,8 @@ android {
         applicationId = "com.ascan.ascanagent"
         minSdk = 24
         targetSdk = 34
-        versionCode = 300
-        versionName = "2.1.0-native"
+        versionCode = 301
+        versionName = "2.1.1-native"
 
         // Servidor de licencas embutido (placeholder configuravel no build).
         // CI: definir ASCAN_SERVER_BASE / ASCAN_SIGNING_SHA256 nos Secrets

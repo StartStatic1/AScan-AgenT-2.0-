@@ -507,6 +507,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             }
             comboList = list
             if (selectedCombo.isEmpty() && list.isNotEmpty()) selectedCombo = list.first().first
+            if (list.isEmpty()) log("Combos online: servidor nao entregou a lista (licenca/rede?)")
+            else log("Combos online: ${list.size} disponiveis")
             loadingCombo = false
             restoreOnlineCombos()
         }

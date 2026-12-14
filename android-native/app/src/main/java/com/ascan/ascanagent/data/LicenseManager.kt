@@ -591,6 +591,25 @@ object LicenseManager {
      * @return (nome, url licenciada) — o texto fica em cache.
      */
     fun listCombos(context: Context): List<Pair<String, String>> {
+        // Lista leve primeiro: so nomes/tamanhos (o arquivo inteiro tem
+        // dezenas de MB; baixar tudo so pra listar travava a tela).
+        // O texto de cada combo so baixa quando ele e escolhido.
+        getLicensedText(context, "/api/app/resources/combos/list", timeoutSec = 20)?.let { listBody ->
+            val arr = runCatching {
+                JSONObject(listBody).optJSONArray("combos") ?: JSONArray()
+            }.getOrDefault(JSONArray())
+            val out = mutableListOf<Pair<String, String>>()
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val name = item.optString("name", "")
+                if (name.isBlank()) continue
+                val encoded = java.net.URLEncoder.encode(name, "UTF-8")
+                val url = resolveLicensedUrl("/api/app/resources/combos?name=$encoded")
+                if (url != null) out += name to url
+            }
+            if (out.isNotEmpty()) return out
+        }
+        // Servidor antigo sem /list: caminho anterior (arquivo inteiro).
         val body = getLicensedText(context, "/api/app/resources/combos", timeoutSec = 60)
             ?: return emptyList()
         val trimmed = body.trim()
