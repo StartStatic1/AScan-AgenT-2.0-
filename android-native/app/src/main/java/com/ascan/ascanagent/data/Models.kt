@@ -89,8 +89,11 @@ data class RemoteVersion(
 )
 
 object AppConfig {
-    const val VERSION = "2.1.4-native"
-    const val VERSION_CODE = 304
+    // Fonte unica: versionName/versionCode do build.gradle.kts.
+    // (Hardcoded aqui causou o loop da 2.1.5: APK novo se anunciando
+    // como 2.1.4 e o popup de atualizacao voltando sempre.)
+    val VERSION: String get() = com.ascan.ascanagent.BuildConfig.VERSION_NAME
+    val VERSION_CODE: Int get() = com.ascan.ascanagent.BuildConfig.VERSION_CODE
     const val TELEGRAM = "https://t.me/+UfgoBcTQpwBlMDMx"
     const val MAX_COMBOS = 3
 
