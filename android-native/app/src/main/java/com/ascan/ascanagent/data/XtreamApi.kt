@@ -392,6 +392,7 @@ object XtreamApi {
                             // Nao adianta tentar o outro esquema nem mais paths.
                             return ProbeResult(host, "HTTP", "HTTP $code ($scheme)")
                         }
+                        else -> {}
                     }
                 }
             } catch (_: java.net.UnknownHostException) {

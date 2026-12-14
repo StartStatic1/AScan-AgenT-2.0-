@@ -839,9 +839,11 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         if (proxyLoading) return
         viewModelScope.launch {
             proxyLoading = true
+            var tested = 0
             try {
             log("Testando proxies colados (so-online)...")
-            val (good, tested) = testProxyBatch(found, 600)
+            val (good, t) = testProxyBatch(found, 600)
+            tested = t
             proxies = good.distinct().take(5000)
             proxyCount = proxies.size
             } finally {
