@@ -1,1 +1,1 @@
-Anuncio abre no navegador e novo formato na tela. Atualize!
+Correcao: fim do aviso de atualizacao repetido. Atualize!
