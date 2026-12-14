@@ -244,6 +244,10 @@ fun HomeScreen(vm: ScanViewModel) {
 
         Spacer(modifier = Modifier.height(8.dp))
 
+        AdBanner()
+
+        Spacer(modifier = Modifier.height(8.dp))
+
         LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
                 CardBox {
