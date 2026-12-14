@@ -3,6 +3,8 @@ package com.ascan.ascanagent.ui
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.media.AudioAttributes
+import android.media.SoundPool
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -11,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.ascan.ascanagent.R
 import com.ascan.ascanagent.ScanService
 import com.ascan.ascanagent.data.AppConfig
 import com.ascan.ascanagent.data.AtkMode
@@ -41,6 +44,27 @@ import java.util.concurrent.atomic.AtomicInteger
 class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
     private val engine = ScannerEngine()
+
+    // Som de tiro quando acha hit (res/raw/tiro_14.mp3).
+    private val hitSoundPool: SoundPool = SoundPool.Builder()
+        .setMaxStreams(4)
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+        )
+        .build()
+    private val hitSoundId: Int =
+        hitSoundPool.load(app, R.raw.tiro_14, 1)
+    @Volatile private var lastHitSoundAt = 0L
+
+    private fun playHitSound() {
+        val now = System.currentTimeMillis()
+        if (now - lastHitSoundAt < 250) return // hits em rajada nao viram metralhadora
+        lastHitSoundAt = now
+        runCatching { hitSoundPool.play(hitSoundId, 1f, 1f, 1, 0, 1f) }
+    }
 
     private val prefs = app.getSharedPreferences("ascan_prefs", Context.MODE_PRIVATE)
 
@@ -114,6 +138,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch(Dispatchers.Main.immediate) { stats = s }
         }
         engine.onHit = { h ->
+            playHitSound()
             viewModelScope.launch(Dispatchers.Main.immediate) {
                 try {
                     hits.add(0, h)
@@ -360,6 +385,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        runCatching { hitSoundPool.release() }
         savePrefs()
         super.onCleared()
     }
