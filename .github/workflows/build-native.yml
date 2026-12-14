@@ -5,6 +5,8 @@ on:
     branches: [main, master]
     paths:
       - 'android-native/**'
+      - 'server/**'
+      - 'NOVIDADES.txt'
       - '.github/workflows/build-native.yml'
   workflow_dispatch:
 
@@ -103,6 +105,77 @@ jobs:
             - SHA-256: `${{ steps.apk.outputs.sha256 }}`
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Auto-deploy: empacota server/ + APK + update.json + manifest.json
+      # (hashes SHA-256) e manda pro POST /deploy do servidor de licenças,
+      # que confere os hashes, roda os testes do servidor em staging, faz
+      # backup, troca código+APK preservando licenças/combos e reinicia o
+      # pm2 sozinho — sem Termux. Sem o secret ASCAN_DEPLOY_TOKEN, pula
+      # sem falhar o build. Assinatura fixa (keystore) preservada.
+      - name: Auto-deploy pro servidor (AScan)
+        working-directory: .
+        env:
+          ASCAN_DEPLOY_TOKEN: ${{ secrets.ASCAN_DEPLOY_TOKEN }}
+          VERSION_NAME: ${{ steps.apk.outputs.version }}
+          VERSION_CODE: ${{ steps.apk.outputs.code }}
+        run: |
+          if [ -z "$ASCAN_DEPLOY_TOKEN" ]; then
+            echo "::notice::Secret ASCAN_DEPLOY_TOKEN não configurado; pulando auto-deploy (build OK). Veja server/AUTO-DEPLOY.md."
+            exit 0
+          fi
+          set -euo pipefail
+          echo "Publicando AScan $VERSION_NAME (versionCode $VERSION_CODE), commit $GITHUB_SHA"
+          rm -rf deploy-pkg ascan-deploy.tar.gz
+          mkdir -p deploy-pkg/app deploy-pkg/server
+          cp -a server/src server/public server/test server/package.json deploy-pkg/server/
+          cp /tmp/release/AScan-Agent.apk deploy-pkg/app/AScan-Agent.apk
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          root = pathlib.Path('deploy-pkg')
+          version_name = os.environ['VERSION_NAME']
+          version_code = int(os.environ['VERSION_CODE'])
+          # Mensagem pro usuário: NOVIDADES.txt (simples), nunca commit.
+          notes_file = pathlib.Path('NOVIDADES.txt')
+          notes = notes_file.read_text(encoding='utf-8').strip() if notes_file.exists() else ''
+          if not notes or notes.lower().startswith(('feat:', 'fix:', 'chore:', 'refactor:')):
+              notes = f'AScan {version_name} — atualize para continuar.'
+          notes = notes[:300]
+          apk_sha = hashlib.sha256((root / 'app/AScan-Agent.apk').read_bytes()).hexdigest()
+          # min_version: manter 2.1.0 por enquanto (fluxo de update em
+          # teste); subir aqui quando for pra matar versão antiga.
+          (root / 'app/update.json').write_text(json.dumps({
+              'version': version_name,
+              'min_version': '2.1.0-native',
+              'apk_url': '/api/app/resources/apk',
+              'sha256': apk_sha,
+              'message': notes,
+          }, ensure_ascii=False))
+          files = {}
+          for path in sorted(root.rglob('*')):
+              if path.is_file():
+                  rel = path.relative_to(root).as_posix()
+                  files[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+          manifest = {
+              'versionCode': version_code,
+              'versionName': version_name,
+              'commit': os.environ['GITHUB_SHA'],
+              'sha256': apk_sha,
+              'files': files,
+          }
+          (root / 'manifest.json').write_text(json.dumps(manifest, indent=2))
+          print(f"manifest: {len(files)} arquivos, APK sha256 {apk_sha[:16]}...")
+          PY
+          tar --format=ustar --sort=name --owner=0 --group=0 --numeric-owner \
+            -czf ascan-deploy.tar.gz -C deploy-pkg manifest.json server app
+          ls -lh ascan-deploy.tar.gz
+          curl -sS --fail-with-body --max-time 600 \
+            -X POST https://ascan.streamflixvip.online/deploy \
+            -H "Authorization: Bearer $ASCAN_DEPLOY_TOKEN" \
+            -H 'Content-Type: application/gzip' \
+            -H "X-Content-Sha256: $(sha256sum ascan-deploy.tar.gz | cut -d' ' -f1)" \
+            --data-binary @ascan-deploy.tar.gz
+          echo
+          echo "Auto-deploy OK: servidor + APK $VERSION_NAME no ar."
 
       - name: Update version.json
         working-directory: .
