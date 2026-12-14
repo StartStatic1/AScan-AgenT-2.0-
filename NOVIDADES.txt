@@ -1,1 +1,1 @@
-Correção do combo online (travava e fechava) e som ao achar hit. Atualize!
+Teste de servidor rapido com resultado em segundos (antes ficava girando). Atualize!

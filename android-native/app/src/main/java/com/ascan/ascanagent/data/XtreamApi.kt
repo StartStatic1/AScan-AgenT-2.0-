@@ -233,17 +233,22 @@ object XtreamApi {
         }
     }
 
-    fun fetchFullInfo(server: String, user: String, pass: String, timeoutSec: Long = 12): ServerFullInfo? {
+    fun fetchFullInfo(server: String, user: String, pass: String, timeoutSec: Long = 12, preferredScheme: String? = null): ServerFullInfo? {
         val host = normServer(server)
-        // HTTPS primeiro; cai p/ HTTP so se nao houver resposta nenhuma.
-        for (scheme in listOf("https", "http")) {
+        // Esquema que ja funcionou primeiro; sem ele, http (painel
+        // Xtream http-only pendura no https ate o timeout).
+        val schemes = when (preferredScheme?.lowercase()) {
+            "https" -> listOf("https", "http")
+            else -> listOf("http", "https")
+        }
+        for (scheme in schemes) {
             val base = "$scheme://$host/player_api.php?username=${enc(user)}&password=${enc(pass)}"
             val info = try {
                 val c = buildClient(timeoutSec * 1000, null)
                 val apiReq = Request.Builder().url(base).applyHeaders(nextUa()).get().build()
                 val apiBody = c.newCall(apiReq).execute().use { resp ->
                     if (!resp.isSuccessful) return@use null
-                    resp.body?.string()
+                    readLimited(resp, 65536).ifBlank { null }
                 } ?: continue
                 val json = JSONObject(apiBody)
                 val si = json.optJSONObject("server_info")
@@ -254,11 +259,30 @@ object XtreamApi {
                 val tnow = si?.optString("time_now", "-") ?: "-"
 
                 fun countAction(action: String): Int {
+                    // Conta em streaming (sem baixar/parsear o JSON inteiro:
+                    // lista de canais pode ter dezenas de MB).
                     return try {
                         val u = "$base&action=$action"
                         val req = Request.Builder().url(u).applyHeaders(nextUa()).get().build()
-                        val body = c.newCall(req).execute().use { it.body?.string() } ?: return 0
-                        if (body.trim().startsWith("[")) org.json.JSONArray(body).length() else 0
+                        c.newCall(req).execute().use { resp ->
+                            val input = resp.body?.byteStream() ?: return 0
+                            val needle = if (action == "get_series") "\"series_id\"" else "\"stream_id\""
+                            val buf = ByteArray(65536)
+                            var carry = ""
+                            var count = 0
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                val chunk = carry + String(buf, 0, n, Charsets.UTF_8)
+                                var idx = chunk.indexOf(needle)
+                                while (idx >= 0) {
+                                    count++
+                                    idx = chunk.indexOf(needle, idx + needle.length)
+                                }
+                                carry = chunk.takeLast(needle.length)
+                            }
+                            count
+                        }
                     } catch (_: Exception) { 0 }
                 }
 
@@ -280,100 +304,117 @@ object XtreamApi {
         return null
     }
 
+    /** Le no maximo [max] bytes do corpo (nunca o corpo inteiro: get.php/
+     *  xmltv.php podem devolver MBs e travar o teste/memoria). */
+    private fun readLimited(resp: okhttp3.Response, max: Int = 8192): String {
+        val body = resp.body ?: return ""
+        return try {
+            val buf = ByteArray(max)
+            var total = 0
+            val input = body.byteStream()
+            while (total < max) {
+                val n = input.read(buf, total, max - total)
+                if (n <= 0) break
+                total += n
+            }
+            String(buf, 0, total, Charsets.UTF_8)
+        } catch (_: Exception) { "" }
+    }
+
     /**
-     * Testa o servidor. ONLINE so com evidencia de Xtream (user_info /
-     * server_info / #EXTM3U) ou login valido com a credencial de teste.
-     * 404/400/302/301/500 NAO e ONLINE. Se a credencial for informada,
-     * faz 1 login real e confirma.
+     * Testa o servidor RAPIDO, com teto total de tempo (~12s no pior caso).
+     *
+     * Antes: login via check() (ate 7 endpoints x https+http) + varredura
+     * de 8 URLs, cada uma com connect+read de 6s e corpo lido inteiro —
+     * servidor http-only ficava minutos girando sem resultado.
+     *
+     * Agora: respeita o esquema digitado (http:// testa http primeiro),
+     * 1 login real por esquema (sem fallbacks de scan), para na primeira
+     * resposta definitiva, le so 8KB e cada chamada tem callTimeout com
+     * o tempo que resta do teto.
      */
     fun probeServer(server: String, timeoutSec: Long = 6, cred: Credential? = null): ProbeResult {
-        val host = normServer(server)
+        val raw = server.trim()
+        val host = normServer(raw)
         if (host.isBlank()) return ProbeResult(host, "OFF", "vazio")
-
-        // 1) Login real com a credencial de teste, quando disponivel.
-        if (cred != null) {
-            val r = check(host, cred.user, cred.pass, timeoutSec = timeoutSec, retries = 1)
-            when {
-                r.hit -> return ProbeResult(host, "ONLINE", "login OK")
-                r.code == 200 -> return ProbeResult(host, "ONLINE", "Xtream")
-                r.code == 403 || r.code == 429 || r.block.isNotBlank() ->
-                    return ProbeResult(host, "PROT", r.block.ifBlank { "bloqueio ${r.code}" })
-                r.code != 0 -> return ProbeResult(host, "HTTP", "HTTP ${r.code}")
-            }
+        val typedScheme = when {
+            raw.startsWith("http://", true) -> "http"
+            raw.startsWith("https://", true) -> "https"
+            else -> null
         }
-
-        // 2) Varredura de endpoints (1 cliente reutilizado p/ todas as chamadas).
-        val paths = listOf(
-            "/player_api.php",
-            "/get.php",
-            "/xmltv.php",
-            "/"
-        )
-        val schemes = listOf("https", "http")
-        val c = buildClient(timeoutSec * 1000, null)
-        var saw403 = false
+        // Digitou o esquema: ele primeiro; o outro so se nao houver
+        // resposta nenhuma. Sem esquema: http primeiro (painel Xtream
+        // quase sempre e http; https em host http-only pendura).
+        val schemes = when (typedScheme) {
+            "http" -> listOf("http", "https")
+            "https" -> listOf("https", "http")
+            else -> listOf("http", "https")
+        }
+        val deadline = System.currentTimeMillis() + 12_000
+        fun remainingMs(): Long = deadline - System.currentTimeMillis()
         var sawTimeout = false
-        var sawXtream = false
-        var sawAlive = false
-        var detail = ""
+        var sawDns = false
+        var lastDetail = ""
 
         for (scheme in schemes) {
-            for (path in paths) {
-                val url = "$scheme://$host$path"
-                try {
-                    val req = Request.Builder()
-                        .url(url)
-                        .applyHeaders(nextUa())
-                        .get()
-                        .build()
-                    c.newCall(req).execute().use { resp ->
-                        val code = resp.code
-                        val body = resp.body?.string().orEmpty().take(400)
-                        when {
-                            code in listOf(403, 401, 429) -> {
-                                saw403 = true
-                                if (detail.isEmpty()) {
-                                    val kind = detectBlock(body, code)
-                                    detail = when (kind) {
-                                        "cloudflare" -> "Cloudflare $code"
-                                        "rate_limit" -> "429"
-                                        else -> "bloqueio $code"
-                                    }
-                                }
-                            }
-                            code in 200..299 -> {
-                                sawAlive = true
-                                val looksXtream = body.contains("user_info", true) ||
-                                    body.contains("server_info", true) ||
-                                    body.contains("#EXTM3U", true) ||
-                                    body.contains("#EXTINF", true)
-                                if (looksXtream) sawXtream = true
-                                detail = when {
-                                    looksXtream -> "Xtream"
-                                    else -> "HTTP $code"
-                                }
-                                if (sawXtream) return ProbeResult(host, "ONLINE", detail)
-                            }
-                            // 404/400/3xx/500: servidor responde, mas nao prova nada —
-                            // NAO conta como ONLINE nem como vivo.
-                            else -> {}
+            if (remainingMs() < 1500) break
+            // 1 chamada so por esquema: login real se houver credencial,
+            // senao player_api pelado (responde user_info/server_info).
+            val url = if (cred != null)
+                "$scheme://$host/player_api.php?username=${enc(cred.user)}&password=${enc(cred.pass)}"
+            else "$scheme://$host/player_api.php"
+            val perCall = minOf(timeoutSec * 1000, remainingMs()).coerceAtLeast(1000)
+            val c = buildClient(perCall, null)
+            try {
+                val req = Request.Builder().url(url).applyHeaders(nextUa()).get().build()
+                c.newCall(req).execute().use { resp ->
+                    val code = resp.code
+                    val body = readLimited(resp)
+                    val looksXtream = body.contains("user_info", true) ||
+                        body.contains("server_info", true) ||
+                        body.contains("#EXTM3U", true)
+                    when {
+                        code == 200 && looksXtream -> {
+                            val authOk = body.contains("\"auth\":1") ||
+                                body.contains("\"auth\": 1") ||
+                                body.contains("\"status\":\"Active\"", true) ||
+                                body.contains("\"status\": \"Active\"", true)
+                            return ProbeResult(host, "ONLINE",
+                                if (authOk) "login OK ($scheme)" else "Xtream ($scheme)")
+                        }
+                        code in listOf(403, 401, 429) -> {
+                            val kind = detectBlock(body, code)
+                            return ProbeResult(host, "PROT",
+                                (if (kind.isNotBlank()) "$kind $code" else "bloqueio $code") + " ($scheme)")
+                        }
+                        code != 0 -> {
+                            // Servidor respondeu: vivo, mas nao provou Xtream.
+                            // Nao adianta tentar o outro esquema nem mais paths.
+                            return ProbeResult(host, "HTTP", "HTTP $code ($scheme)")
                         }
                     }
-                } catch (_: java.net.SocketTimeoutException) {
-                    sawTimeout = true
-                } catch (_: java.net.UnknownHostException) {
-                    return ProbeResult(host, "OFF", "DNS")
-                } catch (_: java.net.ConnectException) {
-                } catch (_: Exception) {
                 }
+            } catch (_: java.net.UnknownHostException) {
+                sawDns = true
+                lastDetail = "DNS nao resolve"
+                break // DNS nao muda com o esquema
+            } catch (e: Exception) {
+                if (e is java.net.SocketTimeoutException ||
+                    e.javaClass.simpleName.contains("Timeout", true) ||
+                    e.message?.contains("timeout", true) == true
+                ) {
+                    sawTimeout = true
+                    lastDetail = "sem resposta em ${perCall / 1000}s ($scheme)"
+                } else {
+                    lastDetail = "${e.javaClass.simpleName} ($scheme)"
+                }
+                // sem resposta neste esquema: tenta o outro se sobrar tempo
             }
         }
         return when {
-            sawXtream -> ProbeResult(host, "ONLINE", detail.ifBlank { "Xtream" })
-            saw403 -> ProbeResult(host, "PROT", detail.ifBlank { "403/429" })
-            sawTimeout -> ProbeResult(host, "TIMEOUT", "sem resposta")
-            sawAlive -> ProbeResult(host, "HTTP", detail.ifBlank { "HTTP 200" })
-            else -> ProbeResult(host, "OFF", "sem conexao")
+            sawDns -> ProbeResult(host, "OFF", lastDetail.ifBlank { "DNS" })
+            sawTimeout -> ProbeResult(host, "TIMEOUT", lastDetail.ifBlank { "sem resposta" })
+            else -> ProbeResult(host, "OFF", lastDetail.ifBlank { "sem conexao" })
         }
     }
 
@@ -433,6 +474,10 @@ object XtreamApi {
         val panelUrl = "$scheme://$host/panel_api.php?username=${enc(user)}&password=${enc(pass)}"
         val portalUrl = "$scheme://$host/portal.php?username=${enc(user)}&password=${enc(pass)}"
         val c = buildClient(timeoutSec * 1000, proxyUrl)
+        // Teto por credencial/esquema: sem isto, retries + 6 fallbacks
+        // prendiam a thread por ~1min numa credencial morta.
+        val deadlineMs = System.currentTimeMillis() + timeoutSec * 1000 * 4
+        fun timeLeft() = System.currentTimeMillis() < deadlineMs
 
         val attempts = retries.coerceIn(1, 4)
         var last = CheckResult(false, 0, "none", null, scheme = scheme)
@@ -474,13 +519,19 @@ object XtreamApi {
             }
         }
 
-        // Sem negacao definitiva (timeout/403/429/5xx/bad_json): tenta os
-        // outros caminhos validos do Xtream — paineis diferentes respondem
+        // Timeout puro (host nao respondeu nada): fallback so repete a
+        // espera. Devolve ja; a 2a passada do engine re-tenta depois.
+        if (last.code == 0 && last.err.contains("Timeout", true)) return last
+        if (!timeLeft()) return last
+        // Sem negacao definitiva (403/429/5xx/bad_json): tenta os outros
+        // caminhos validos do Xtream — paineis diferentes respondem
         // diferente, e um so endpoint perde hits.
         val uiHit = doRequest(c, userInfoUrl, nextUa())
         if (uiHit.hit) return uiHit.copy(scheme = scheme)
+        if (!timeLeft()) return last
         val m3uHit = tryM3u(c, m3uUrl)
         if (m3uHit) return CheckResult(true, 200, "hit_m3u", null, scheme = scheme)
+        if (!timeLeft()) return last
         val hlsHit = tryM3u(c, m3uHls)
         if (hlsHit) return CheckResult(true, 200, "hit_hls", null, scheme = scheme)
         val plainHit = tryM3u(c, m3uPlain)
@@ -524,7 +575,7 @@ object XtreamApi {
                 .build()
             c.newCall(req).execute().use { resp ->
                 val code = resp.code
-                val body = resp.body?.string().orEmpty()
+                val body = readLimited(resp, 65536)
                 if (code == 200 && body.isNotBlank()) {
                     try {
                         val json = JSONObject(body)
@@ -675,6 +726,9 @@ object XtreamApi {
         val b = client.newBuilder()
             .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
             .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            // Teto da chamada inteira (connect+TLS+leitura): sem isto,
+            // connect 6s + read 6s viravam 12s por requisicao.
+            .callTimeout(timeoutMs + 2000, TimeUnit.MILLISECONDS)
         if (!proxyUrl.isNullOrBlank()) {
             try {
                 val raw = proxyUrl.trim()

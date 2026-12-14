@@ -21,6 +21,8 @@ class ScannerEngine {
     private var job: kotlinx.coroutines.Job? = null
     private val paused = AtomicBoolean(false)
     private val stopped = AtomicBoolean(true)
+    /** Geracao do scan: hit de scan parado/antigo nao vaza p/ lista nova. */
+    private val generation = AtomicInteger(0)
 
     var onStats: ((ScanStats) -> Unit)? = null
     var onHit: ((Hit) -> Unit)? = null
@@ -42,6 +44,7 @@ class ScannerEngine {
         nick: String = ""
     ) {
         stop()
+        val gen = generation.incrementAndGet()
         stopped.set(false)
         paused.set(false)
 
@@ -253,6 +256,10 @@ class ScannerEngine {
                 scope.launch {
                     while (true) {
                         if (stopped.get()) break
+                        // Host OFF (timeouts seguidos, sem hit): para de
+                        // consumir o combo inteiro ocupando as threads.
+                        if (serverState[server] == "OFF" &&
+                            (serverHits[server]?.get() ?: 0) == 0) break
                         // Pausa anti-bloqueio: espera ANTES de consumir a credencial,
                         // para nao perder linhas durante o cooldown.
                         val cd = cooldownUntil[server] ?: 0L
@@ -373,7 +380,7 @@ class ScannerEngine {
                                     serverState[server] = "ON"
                                     serverDetail[server] = "hit"
                                 }
-                                try { onHit?.invoke(hit) } catch (_: Exception) {}
+                                if (gen == generation.get()) try { onHit?.invoke(hit) } catch (_: Exception) {}
                             }
                             result.code == 403 || result.err.contains("403") -> {
                                 consecutiveTo[server]?.set(0)
@@ -519,7 +526,7 @@ class ScannerEngine {
                                     serverState[server] = "ON"
                                     serverDetail[server] = "hit"
                                 }
-                                try { onHit?.invoke(hit) } catch (_: Exception) {}
+                                if (gen == generation.get()) try { onHit?.invoke(hit) } catch (_: Exception) {}
                             } else if (r2.code == 429) {
                                 e429.incrementAndGet()
                                 last429Ms[server]?.set(System.currentTimeMillis())
@@ -659,6 +666,7 @@ class ScannerEngine {
     }
 
     fun stop() {
+        generation.incrementAndGet()
         stopped.set(true)
         paused.set(false)
         job?.cancel()

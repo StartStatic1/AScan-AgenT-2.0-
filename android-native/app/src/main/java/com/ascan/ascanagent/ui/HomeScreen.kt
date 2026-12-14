@@ -292,8 +292,11 @@ fun HomeScreen(vm: ScanViewModel) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OrderDropdown(vm, fieldColors, Modifier.weight(1.1f), enabled)
                         Button(onClick = { vm.testServers() }, enabled = !vm.running && !vm.probing, colors = ButtonDefaults.buttonColors(containerColor = Accent), modifier = Modifier.weight(1f).height(52.dp)) {
-                            if (vm.probing) CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
-                            else Text("Testar", fontSize = 12.sp)
+                            if (vm.probing) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Testando...", fontSize = 12.sp)
+                            } else Text("Testar servidor", fontSize = 12.sp)
                         }
                     }
                 }
@@ -569,8 +572,9 @@ fun HomeScreen(vm: ScanViewModel) {
                                 if (infoLoading) return@HitCard
                                 infoLoading = true
                                 scope.launch {
+                                  try {
                                     val info = withContext(Dispatchers.IO) {
-                                        XtreamApi.fetchFullInfo(h.server, h.user, h.pass)
+                                        XtreamApi.fetchFullInfo(h.server, h.user, h.pass, preferredScheme = h.m3u.substringBefore("://", "http"))
                                     }
                                     infoLoading = false
                                     infoDialog = if (info != null) {
@@ -585,6 +589,7 @@ fun HomeScreen(vm: ScanViewModel) {
                                             append("Hora: ${info.timeNow}")
                                         }
                                     } else "N\u00e3o foi poss\u00edvel obter contagens (bloqueio ou timeout)."
+                                  } finally { infoLoading = false }
                                 }
                             }
                         )

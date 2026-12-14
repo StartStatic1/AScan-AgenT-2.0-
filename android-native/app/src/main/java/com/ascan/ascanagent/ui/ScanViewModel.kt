@@ -37,6 +37,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.util.concurrent.atomic.AtomicInteger
@@ -491,36 +492,61 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             .distinct()
 
     fun testServers() {
-        val servers = currentServers()
+        // Mantem o texto como digitado (com http://) p/ o probe respeitar
+        // o esquema; currentServers() apagava o esquema e o teste ia de
+        // https num servidor http-only e pendurava.
+        val servers = this.servers.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (servers.isEmpty()) {
             log("Informe ao menos 1 servidor")
             return
         }
         if (running || probing) return
-        // 1 login real com a 1a credencial do 1o combo, quando houver.
         val testCred = loadedCombos.firstOrNull()?.items?.firstOrNull()
         viewModelScope.launch {
             probing = true
-            statusText = "Testando"
-            log("Testando ${servers.size} servidor(es)..." + if (testCred != null) " (com login)" else "")
-            val results = withContext(Dispatchers.IO) {
-                servers.map { host -> async { XtreamApi.probeServer(host, cred = testCred) } }.awaitAll()
-            }
-            probeResults = results
-            ranking = results.map {
-                ServerStatus(host = it.host, state = it.state, hits = 0, detail = it.detail)
-            }
-            results.forEach { r ->
-                val icon = when (r.state) {
-                    "ONLINE" -> "\ud83d\udfe2"
-                    "PROT" -> "\ud83d\udfe0"
-                    "TIMEOUT" -> "\ud83d\udfe1"
-                    else -> "\ud83d\udd34"
+            statusText = "Testando servidor..."
+            val startedAt = System.currentTimeMillis()
+            log("Testando ${servers.size} servidor(es)... (max ~12s)" +
+                if (testCred != null) " com login" else "")
+            try {
+                val results = kotlinx.coroutines.withTimeoutOrNull(20_000) {
+                    withContext(Dispatchers.IO) {
+                        servers.map { host ->
+                            async {
+                                try { XtreamApi.probeServer(host, cred = testCred) }
+                                catch (e: Exception) {
+                                    ProbeResult(XtreamApi.normServer(host), "OFF",
+                                        e.javaClass.simpleName)
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                } ?: servers.map {
+                    ProbeResult(XtreamApi.normServer(it), "TIMEOUT", "sem resposta (teto 20s)")
                 }
-                log("$icon ${r.host} \u2192 ${r.state} (${r.detail})")
+                probeResults = results
+                ranking = results.map {
+                    ServerStatus(host = it.host, state = it.state, hits = 0, detail = it.detail)
+                }
+                results.forEach { r ->
+                    val icon = when (r.state) {
+                        "ONLINE" -> "\ud83d\udfe2"
+                        "PROT" -> "\ud83d\udfe0"
+                        "TIMEOUT" -> "\ud83d\udfe1"
+                        "HTTP" -> "\ud83d\udd35"
+                        else -> "\ud83d\udd34"
+                    }
+                    log("$icon ${r.host} \u2192 ${r.state} (${r.detail})")
+                }
+                val secs = (System.currentTimeMillis() - startedAt) / 1000
+                statusText = results.firstOrNull()?.let { "${it.state} (${secs}s)" } ?: "Pronto"
+            } catch (e: Exception) {
+                log("Teste falhou: ${e.javaClass.simpleName}")
+                statusText = "Erro no teste"
+            } finally {
+                // Nunca deixar o botao girando p/ sempre.
+                probing = false
             }
-            probing = false
-            statusText = "Pronto"
         }
     }
 
@@ -528,14 +554,19 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         if (!isLicensed) return
         viewModelScope.launch {
             loadingCombo = true
-            val list = withContext(Dispatchers.IO) {
-                XtreamApi.listOnlineCombos(getApplication())
+            try {
+                val list = withContext(Dispatchers.IO) {
+                    XtreamApi.listOnlineCombos(getApplication())
+                }
+                comboList = list
+                if (selectedCombo.isEmpty() && list.isNotEmpty()) selectedCombo = list.first().first
+                if (list.isEmpty()) log("Combos online: servidor nao entregou a lista (licenca/rede?)")
+                else log("Combos online: ${list.size} disponiveis")
+            } catch (e: Exception) {
+                log("Combos online falhou: ${e.javaClass.simpleName}")
+            } finally {
+                loadingCombo = false
             }
-            comboList = list
-            if (selectedCombo.isEmpty() && list.isNotEmpty()) selectedCombo = list.first().first
-            if (list.isEmpty()) log("Combos online: servidor nao entregou a lista (licenca/rede?)")
-            else log("Combos online: ${list.size} disponiveis")
-            loadingCombo = false
             restoreOnlineCombos()
         }
     }
@@ -547,6 +578,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         savedOnlineCombos = emptyList()
         viewModelScope.launch {
             loadingCombo = true
+            try {
             for (name in names) {
                 if (loadedCombos.size >= AppConfig.MAX_COMBOS) break
                 if (loadedCombos.any { it.name == name }) continue
@@ -562,15 +594,19 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                     applyComboParsed(items, item.first, "online")
                 }
             }
-            loadingCombo = false
+            } finally {
+                loadingCombo = false
+            }
         }
     }
 
     fun loadSelectedCombo() {
+        if (loadingCombo) { log("Aguarde o combo atual terminar"); return }
         if (!isLicensed) { log("Licenca inativa"); return }
         val item = comboList.find { it.first == selectedCombo } ?: return
         viewModelScope.launch {
             loadingCombo = true
+            try {
             val text = LicenseManager.cachedComboText(item.first)
                 ?: withContext(Dispatchers.IO) {
                     LicenseManager.getLicensedText(getApplication(), item.second, 60)
@@ -580,13 +616,19 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 if (items.isEmpty()) log("Combo vazio ou invalido")
                 else applyComboParsed(items, item.first, "online")
             } else log("Falha ao baixar combo")
-            loadingCombo = false
+            } catch (e: Exception) {
+                log("Falha ao baixar combo: ${e.javaClass.simpleName}")
+            } finally {
+                loadingCombo = false
+            }
         }
     }
 
     fun loadComboFromUri(uri: Uri) {
+        if (loadingCombo) { log("Aguarde o combo atual terminar"); return }
         viewModelScope.launch {
             loadingCombo = true
+            try {
             log("Lendo combo do celular...")
             val result = withContext(Dispatchers.IO) {
                 try {
@@ -616,7 +658,9 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             val (items, name) = result
             if (items.isEmpty()) log("Combo local vazio ou inv\u00e1lido ($name)")
             else applyComboParsed(items, name, "local")
-            loadingCombo = false
+            } finally {
+                loadingCombo = false
+            }
         }
     }
 
@@ -795,11 +839,14 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         if (proxyLoading) return
         viewModelScope.launch {
             proxyLoading = true
+            try {
             log("Testando proxies colados (so-online)...")
             val (good, tested) = testProxyBatch(found, 600)
             proxies = good.distinct().take(5000)
             proxyCount = proxies.size
-            proxyLoading = false
+            } finally {
+                proxyLoading = false
+            }
             log(if (proxyCount > 0) "Offline \u00b7 $proxyCount bons de $tested testados" else "Nenhum proxy colado passou no teste ($tested testados)")
         }
     }
@@ -812,6 +859,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     fun loadProxiesFromCloud() = loadProxiesOnline()
 
     fun start() {
+        if (probing) { log("Aguarde o teste de servidor terminar"); return }
         if (!isLicensed) {
             log("Licenca inativa \u2014 ative para escanear")
             return

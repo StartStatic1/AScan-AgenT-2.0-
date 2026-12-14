@@ -60,8 +60,11 @@ object LicenseManager {
 
     // Cliente próprio, TLS padrão (validado). NÃO reusar o do XtreamApi.
     private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        // Teto total: readTimeout e entre bytes; sem callTimeout a tela
+        // "Verificando licenca" podia ficar ~45s+ parecendo travada.
+        .callTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -563,13 +566,30 @@ object LicenseManager {
             client.newBuilder()
                 .connectTimeout(timeoutSec, TimeUnit.SECONDS)
                 .readTimeout(timeoutSec, TimeUnit.SECONDS)
+                .callTimeout(timeoutSec * 3, TimeUnit.SECONDS)
                 .build()
                 .newCall(req).execute().use { resp ->
                     if (resp.code == 401 || resp.code == 403) {
                         clear(context)
                         null
                     } else if (resp.isSuccessful) {
-                        resp.body?.string()
+                        // Leitura com teto (80MB): corpo infinito/gigante
+                        // nao estoura a memoria nem trava a tela.
+                        val input = resp.body?.byteStream()
+                        if (input == null) null else {
+                            val out = java.io.ByteArrayOutputStream()
+                            val buf = ByteArray(65536)
+                            var total = 0L
+                            var over = false
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                total += n
+                                if (total > 80L * 1024 * 1024) { over = true; break }
+                                out.write(buf, 0, n)
+                            }
+                            if (over) null else out.toString("UTF-8")
+                        }
                     } else null
                 }
         } catch (_: Exception) {

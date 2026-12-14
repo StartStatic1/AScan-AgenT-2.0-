@@ -14,7 +14,8 @@ object UpdateChecker {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(5, TimeUnit.MINUTES)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -103,8 +104,12 @@ object UpdateChecker {
                         var read: Int
                         var done = 0L
                         while (input.read(buf).also { read = it } != -1) {
-                            output.write(buf, 0, read)
                             done += read
+                            if (done > 200L * 1024 * 1024) {
+                                outFile.delete()
+                                return "APK grande demais — download recusado"
+                            }
+                            output.write(buf, 0, read)
                             if (total > 0 && onProgress != null) {
                                 onProgress(((done * 100) / total).toInt().coerceIn(0, 100))
                             }
