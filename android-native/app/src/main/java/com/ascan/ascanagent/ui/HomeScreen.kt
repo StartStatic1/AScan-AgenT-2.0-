@@ -626,6 +626,7 @@ fun HomeScreen(vm: ScanViewModel) {
             }
         }
     }
+        SocialBar(modifier = Modifier.align(Alignment.BottomEnd))
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)
