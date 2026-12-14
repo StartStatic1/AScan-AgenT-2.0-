@@ -1,0 +1,1 @@
+{"description":"Servidor de licenças + painel do AScan AgenT (Node puro, sem dependências)","engines":{"node":">=18"},"main":"src/server.js","name":"ascan-license-server","private":true,"scripts":{"start":"node src/server.js","test":"node --test"},"version":"1.0.0"}
