@@ -74,12 +74,18 @@ private fun adWebView(ctx: Context, path: String): WebView {
             override fun onCreateWindow(
                 view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?
             ): Boolean {
-                // Alguns criativos expõem a URL no hit-test; abre direto.
+                // Atalho pelo hit-test SO para link de texto: nesse tipo o
+                // extra e o href. Para imagem com link
+                // (SRC_IMAGE_ANCHOR_TYPE) o extra e o SRC DA IMAGEM, nao o
+                // destino — abrir ele mandava o usuario para a imagem
+                // estatica do criativo em vez da pagina do anunciante
+                // (Botan, 2026-12-14). Imagem com link cai no popup abaixo,
+                // que recebe a navegacao real do clique (click-through).
                 val hit = view?.hitTestResult
                 val hitUrl = hit?.extra
-                val hitIsAnchor = hit?.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
-                    hit?.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
-                if (hitIsAnchor && !hitUrl.isNullOrBlank() && hitUrl != "about:blank" && openExternal(ctx, hitUrl)) {
+                if (hit?.type == WebView.HitTestResult.SRC_ANCHOR_TYPE &&
+                    !hitUrl.isNullOrBlank() && hitUrl != "about:blank" && openExternal(ctx, hitUrl)
+                ) {
                     return true
                 }
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
@@ -87,10 +93,22 @@ private fun adWebView(ctx: Context, path: String): WebView {
                 popup.settings.javaScriptEnabled = true
                 popup.settings.domStorageEnabled = true
                 CookieManager.getInstance().setAcceptThirdPartyCookies(popup, true)
+                var forwarded = false
                 popup.webViewClient = object : WebViewClient() {
+                    // A carga inicial da nova janela pode nao passar pelo
+                    // shouldOverrideUrlLoading; onPageStarted garante que a
+                    // URL real do clique (redirect do anunciante) abre fora.
+                    override fun onPageStarted(v: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                        if (!forwarded && !url.isNullOrBlank() && url != "about:blank" && openExternal(ctx, url)) {
+                            forwarded = true
+                            v?.post { v.destroy() }
+                        }
+                    }
+
                     override fun shouldOverrideUrlLoading(v: WebView?, request: WebResourceRequest?): Boolean {
                         val url = request?.url?.toString()
-                        if (!url.isNullOrBlank() && url != "about:blank") {
+                        if (!forwarded && !url.isNullOrBlank() && url != "about:blank") {
+                            forwarded = true
                             openExternal(ctx, url)
                             v?.post { v.destroy() }
                         }
@@ -99,7 +117,8 @@ private fun adWebView(ctx: Context, path: String): WebView {
 
                     @Deprecated("Deprecated in Java")
                     override fun shouldOverrideUrlLoading(v: WebView?, url: String?): Boolean {
-                        if (!url.isNullOrBlank() && url != "about:blank") {
+                        if (!forwarded && !url.isNullOrBlank() && url != "about:blank") {
+                            forwarded = true
                             openExternal(ctx, url)
                             v?.post { v.destroy() }
                         }
