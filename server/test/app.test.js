@@ -1,4 +1,10 @@
 'use strict';
+// Testes rodam também no staging do auto-deploy, herdando o ambiente de
+// produção do PM2 (MIN_VERSION etc.) — sem limpar, a ativação de teste
+// (appVersion antiga) é recusada e o deploy inteiro é barrado.
+for (const k of ['MIN_VERSION', 'LATEST_VERSION', 'UPDATE_MESSAGE', 'TRUST_PROXY',
+  'ACTIVE_WINDOW_SEC', 'BRUTE_MAX_FAILURES', 'BRUTE_WINDOW_MS', 'BRUTE_LOCK_MS',
+  'ADMIN_TOKEN', 'DATA_DIR', 'RESOURCES_DIR', 'DEPLOY_TOKEN']) delete process.env[k];
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

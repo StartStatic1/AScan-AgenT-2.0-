@@ -217,12 +217,13 @@ function runStagingTests(stagingDir) {
       return resolve({ ok: true, tail: 'sem testes no pacote' });
     }
     const env = { ...process.env };
-    // Staging tests must never touch production data or tokens.
-    delete env.DATA_DIR;
-    delete env.RESOURCES_DIR;
-    delete env.DEPLOY_TOKEN;
-    delete env.ADMIN_TOKEN;
-    delete env.NODE_TEST_CONTEXT;
+    // Staging tests must never touch production data, tokens or settings.
+    // MIN_VERSION/LATEST_VERSION do PM2 vazando pros testes já barraram um
+    // deploy (ativação de teste recusada como versão antiga).
+    for (const k of ['DATA_DIR', 'RESOURCES_DIR', 'DEPLOY_TOKEN', 'ADMIN_TOKEN',
+      'NODE_TEST_CONTEXT', 'MIN_VERSION', 'LATEST_VERSION', 'UPDATE_MESSAGE',
+      'TRUST_PROXY', 'ACTIVE_WINDOW_SEC', 'BRUTE_MAX_FAILURES', 'BRUTE_WINDOW_MS',
+      'BRUTE_LOCK_MS', 'PORT', 'HOST', 'DEPLOY_RESTART']) delete env[k];
     env.ASCAN_DEPLOY_STAGING_TEST = '1';
     execFile(process.execPath, ['--test'], {
       cwd: path.join(stagingDir, 'server'),
