@@ -199,6 +199,12 @@ test('revogar corta revalidação/heartbeat/recursos; liberar restaura', async (
   assert.equal(apk.status, 200);
   assert.equal(apk.text, 'apk-fake');
   assert.equal((await req('GET', '/api/app/resources/apk')).status, 401);
+  // Download público do APK: baixar é grátis, usar exige código.
+  const pub = await req('GET', '/baixar');
+  assert.equal(pub.status, 200);
+  assert.equal(pub.text, 'apk-fake');
+  assert.equal((await req('GET', '/download')).status, 200);
+  assert.equal((await req('GET', '/api/app/resources/proxies')).status, 401);
   assert.equal((await req('GET', '/api/app/resources/../db', { token })).status, 404);
 
   await req('POST', `/api/admin/licenses/${license.id}/revoke`, { token: ADMIN, body: {} });
