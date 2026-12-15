@@ -14,7 +14,8 @@ const { createDeployer } = require('./deploy');
 //  - aparelho amarrado ao código (padrão 1); trocar de aparelho = liberar
 //    no painel;
 //  - validade (7/30/90/365 dias ou vitalício) começa na 1ª ativação;
-//  - combos/proxies/update só com licença ativa;
+//  - combos/proxies/update só com licença ativa (o APK em si é público
+//    em /baixar: sem código de ativação o app não libera nada);
 //  - versão abaixo da mínima é recusada (atualização forçada);
 //  - telemetria do heartbeat guarda só o HOST do servidor alvo, nunca
 //    credenciais/URL completa.
@@ -760,6 +761,26 @@ function createApp(options = {}) {
           'cache-control': 'no-store',
         });
         return res.end(method === 'HEAD' ? undefined : html);
+      }
+      if ((method === 'GET' || method === 'HEAD') && (pathname === '/baixar' || pathname === '/download')) {
+        // Download público do APK (decisão do Botan em 2026-12-15): baixar
+        // é grátis, usar é que precisa do código — sem ativação o app fica
+        // travado e combos/proxies/update continuam atrás da licença.
+        const file = path.join(config.resourcesDir, RESOURCE_FILES.apk.file);
+        let content;
+        try {
+          content = fs.readFileSync(file);
+        } catch {
+          return fail(res, 404, 'resource_missing', 'Aplicativo ainda não publicado no servidor.');
+        }
+        res.writeHead(200, {
+          'content-type': RESOURCE_FILES.apk.type,
+          'content-length': content.length,
+          'content-disposition': 'attachment; filename="AScan-Agent.apk"',
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+        });
+        return res.end(method === 'HEAD' ? undefined : content);
       }
       if (method === 'GET' && pathname === '/api/app/version') {
         const version = cleanText(url.searchParams.get('version'), 40);
