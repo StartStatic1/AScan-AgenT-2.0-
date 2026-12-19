@@ -710,6 +710,7 @@ function createApp(options = {}) {
 
   // ---- servidor ------------------------------------------------------------
   const panelFile = path.join(__dirname, '..', 'public', 'admin.html');
+  const publicFile = path.join(__dirname, '..', 'public', 'index.html'); // ascan-monetag-meta-v1
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -741,8 +742,9 @@ function createApp(options = {}) {
         }
         return deployer.handle(req, res, sendJson);
       }
-      if (method === 'GET' && (pathname === '/' || pathname === '/admin')) {
-        const html = fs.readFileSync(panelFile);
+      if ((method === 'GET' || method === 'HEAD') && (pathname === '/' || pathname === '/admin')) {
+        // Raiz = pagina publica (verificacao Monetag); painel so em /admin.
+        const html = fs.readFileSync(pathname === '/' ? publicFile : panelFile);
         res.writeHead(200, {
           'content-type': 'text/html; charset=utf-8',
           'cache-control': 'no-store',
@@ -750,7 +752,7 @@ function createApp(options = {}) {
           'x-frame-options': 'DENY',
           'referrer-policy': 'no-referrer',
         });
-        return res.end(html);
+        return res.end(method === 'HEAD' ? undefined : html);
       }
       if ((method === 'GET' || method === 'HEAD') && (pathname === '/ads/banner' || pathname === '/ads/social')) {
         // Banner Adsterra 320x50 exibido no app (todos os ativados).

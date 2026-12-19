@@ -79,6 +79,11 @@ test('painel e healthz respondem; admin exige token', async () => {
   const panel = await req('GET', '/admin');
   assert.equal(panel.status, 200);
   assert.match(panel.text, /Painel de licenças/);
+  const home = await req('GET', '/');
+  assert.equal(home.status, 200);
+  assert.ok(home.text.includes('<meta name="monetag" content="bf4a79d470787f629e20966a4699377f">'), 'meta Monetag na pagina publica');
+  assert.doesNotMatch(home.text, /Painel de licenças/);
+  assert.ok(!panel.text.includes('name="monetag"'), 'admin sem meta Monetag');
   assert.equal((await req('GET', '/api/admin/overview')).status, 401);
   assert.equal((await req('GET', '/api/admin/overview', { token: 'errado-errado-errado' })).status, 401);
   assert.equal((await req('GET', '/api/admin/overview', { token: ADMIN })).status, 200);
