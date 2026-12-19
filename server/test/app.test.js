@@ -299,18 +299,18 @@ test('helpers: sanitizeTargetHost e compareVersions', () => {
   assert.equal(compareVersions('2.1.0', '2.0.99'), 1);
 });
 
-test('banner Adsterra servido em /ads/banner', async () => {
+test('banner Monetag servido em /ads/banner (ascan-monetag-ads-v1)', async () => {
   const r = await req('GET', '/ads/banner');
   assert.equal(r.status, 200);
-  assert.match(r.text, /atOptions/);
-  assert.match(r.text, /320/);
-  // Regressao: rotulo PUBLICIDADE nao pode cobrir/comer o clique do anuncio.
-  assert.match(r.text, /#fallback\{[^}]*pointer-events:none/);
-  assert.match(r.text, /#slot iframe/);
+  assert.match(r.text, /Parceiro do AScan/);
+  assert.match(r.text, /uplcm\.com\/4\/12528644/);
+  // Adsterra dormente: codigo guardado, nenhum script executavel dele.
+  assert.ok(!/<script(?! type="text\/plain")[^>]*bauval/.test(r.text), 'Adsterra nao pode ser chamado');
 });
 
-test('social bar Adsterra servida em /ads/social', async () => {
+test('social Monetag servida em /ads/social (ascan-monetag-ads-v1)', async () => {
   const r = await req('GET', '/ads/social');
   assert.equal(r.status, 200);
-  assert.match(r.text, /bauval\.org\/14\//);
+  assert.match(r.text, /nap5k\.com/);
+  assert.ok(!/<script(?! type="text\/plain")[^>]*bauval/.test(r.text), 'Adsterra nao pode ser chamado');
 });

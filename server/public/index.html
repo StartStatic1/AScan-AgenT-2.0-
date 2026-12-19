@@ -18,6 +18,8 @@
   a { display:inline-block; margin-top:14px; padding:14px 22px; border-radius:12px;
     background:#e8b93e; color:#171717; font-weight:800; text-decoration:none; }
   small { display:block; margin-top:16px; color:#8d8d99; }
+  a.parceiro{display:block;margin-top:18px;background:#1d1d23;color:#f2f2f2;border:1px solid #2a2a31;font-size:15px}
+  a.parceiro small{display:inline;margin:0 8px 0 0;color:#8d8d99;font-size:10px;letter-spacing:2px}
 </style>
 </head>
 <body>
@@ -27,5 +29,20 @@
   <a href="/baixar">Baixar o AScan</a>
   <small>Sem código de ativação, o aplicativo permanece travado.</small>
 </main>
+<!-- ascan-monetag-ads-v1 -->
+<a class="parceiro" href="https://uplcm.com/4/12528644" target="_blank" rel="noopener sponsored"><small>PUBLICIDADE</small> Parceiro do AScan &rsaquo;</a>
+<script>
+(function(){
+  var now=Date.now();
+  function cap(key,ms,max){try{var v=JSON.parse(localStorage.getItem(key)||'[]').filter(function(t){return now-t<ms});if(v.length>=max)return false;v.push(now);localStorage.setItem(key,JSON.stringify(v));return true}catch(e){return true}}
+  function load(zone,src){var s=document.createElement('script');s.dataset.zone=zone;s.src=src;(document.documentElement||document.body).appendChild(s)}
+  var baixou=false;
+  document.querySelectorAll('a[href="/baixar"]').forEach(function(a){a.addEventListener('click',function(){baixou=true})});
+  // In-Page Push: toast discreto, 1x/20min, max 3x/dia, apos 8s.
+  setTimeout(function(){if(!document.hidden&&cap('ascan-mt-inpage',20*60000,3))load('12528641','https://nap5k.com/tag.min.js')},8000);
+  // Vignette: tela cheia so apos 25s, 1x/4h, max 2x/dia, nunca se ja clicou baixar.
+  setTimeout(function(){if(!baixou&&!document.hidden&&cap('ascan-mt-vignette',4*3600000,2))load('12528642','https://n6wxm.com/vignette.min.js')},25000);
+})();
+</script>
 </body>
 </html>
