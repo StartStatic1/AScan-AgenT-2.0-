@@ -94,7 +94,7 @@ object AppConfig {
     // como 2.1.4 e o popup de atualizacao voltando sempre.)
     val VERSION: String get() = com.ascan.ascanagent.BuildConfig.VERSION_NAME
     val VERSION_CODE: Int get() = com.ascan.ascanagent.BuildConfig.VERSION_CODE
-    const val TELEGRAM = "https://t.me/+UfgoBcTQpwBlMDMx"
+    const val TELEGRAM = "https://t.me/+VtswxDED0KJhZWUx"
     const val MAX_COMBOS = 3
 
     /**
